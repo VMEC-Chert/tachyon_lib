@@ -2013,6 +2013,60 @@ namespace tyon
         return true;
     }
 
+    constexpr inline f32 f32_infinity = std::numeric_limits<f32>::infinity();
+    constexpr inline f32 f32_epsilon = std::numeric_limits<f32>::epsilon();
+    constexpr inline f32 f32_high = std::numeric_limits<f32>::max();
+    constexpr inline f32 f32_small = std::numeric_limits<f32>::min();
+    constexpr inline f32 f32_low = std::numeric_limits<f32>::lowest();
+    constexpr inline f32 f32_nan = std::numeric_limits<f32>::quiet_NaN();
+    constexpr inline f32 f32_nan_signal = std::numeric_limits<f32>::signaling_NaN();
+    constexpr inline f32 f32_subnormal_min = std::numeric_limits<f32>::denorm_min();
+    constexpr inline f32 f32_max_round_error = std::numeric_limits<f32>::round_error();
+
+    constexpr inline f64 f64_infinity = std::numeric_limits<f64>::infinity();
+    constexpr inline f64 f64_epsilon = std::numeric_limits<f64>::epsilon();
+    constexpr inline f64 f64_high = std::numeric_limits<f64>::max();
+    constexpr inline f64 f64_small = std::numeric_limits<f64>::min();
+    constexpr inline f64 f64_low = std::numeric_limits<f64>::lowest();
+    constexpr inline f64 f64_nan = std::numeric_limits<f64>::quiet_NaN();
+    constexpr inline f64 f64_nan_signal = std::numeric_limits<f64>::signaling_NaN();
+    constexpr inline f64 f64_subnormal_min = std::numeric_limits<f64>::denorm_min();
+    constexpr inline f64 f64_max_round_error = std::numeric_limits<f64>::round_error();
+
+    // Center-origin X axis-aligned bounding box
+    inline
+    PROC geometry_bounding_box_2d( array<v3_f32> arg ) -> box_2d
+    {
+        box_2d result;
+        if (arg.size() == 0) { return result; }
+        // Use infinity to capture edge cases where the meshes cross over origin lines
+        f32 up = -f32_infinity;
+        f32 down = f32_infinity;
+        f32 left = f32_infinity;
+        f32 right = -f32_infinity;
+        // TODO: hardcoded for screen camera coordinates
+        v3_f32 a1;
+        i64 i_limit = arg.size();
+        for (i64 i=0; i < i_limit; ++i)
+        {
+            a1 = arg[i];
+            // Iterate over and find the furthest extents of the mesh
+            right = (a1.y > right ? a1.y : right);
+            left  = (a1.y < left  ? a1.y : left);
+            up    = (a1.z > up    ? a1.z : up);
+            down  = (a1.z < down  ? a1.z : down);
+        }
+        f32 left_right_distance = (left - right);
+        f32 up_down_distance = (up - down);
+        // NOTE: Whatever you pick make sure you subtract from left argument of the distance calculation
+        result.size.x = absolute(left_right_distance);
+        result.size.y = absolute(up_down_distance);
+        // Simplification of left - (left - right)/2
+        result.position.x = (left + right) * 0.5;
+        result.position.y = (up + down) * 0.5;
+        return result;
+    }
+
     // usng fstring = std::string;;
     constexpr fstring
     format_as( v3_f32 arg )
