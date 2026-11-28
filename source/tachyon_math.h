@@ -434,6 +434,9 @@ namespace tyon
             TYON_CUDA_SHARED constexpr CONSTRUCTOR v3_f32();
             TYON_CUDA_SHARED constexpr CONSTRUCTOR v3_f32( f32 arg );
             TYON_CUDA_SHARED constexpr CONSTRUCTOR v3_f32( f32 x, f32 y, f32 z );
+
+            TYON_CUDA_SHARED constexpr PROC xy() -> v2_f32 { return { x, y }; }
+            TYON_CUDA_SHARED constexpr PROC yz() -> v2_f32 { return { y, z }; }
         };
 
         // Constructors
