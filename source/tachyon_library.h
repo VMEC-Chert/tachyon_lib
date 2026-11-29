@@ -2111,6 +2111,14 @@ namespace tyon
 
         operator bool() const { return (data && (size_ > 0)); }
 
+        friend
+        PROC operator== (const t_self& lhs, const t_self& rhs)-> bool
+        {   return lhs.data == rhs.data; };
+
+        friend
+        PROC operator== (const t_self& lhs, std::nullptr_t) -> bool
+        {   return lhs.data == nullptr; };
+
 #ifdef __cpp_lib_span
         operator std::span<T>()
         {   return std::span<T> { data, size_ }; }

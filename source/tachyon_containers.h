@@ -671,14 +671,14 @@ struct array
         using pointer           = T*;  // or also value_type*
         using reference         = T&;  // or also value_type&
         using t_self = stl_iterator;
-        using t_context = array<value_type>*;
+        using t_context = const array<value_type>*;
 
         t_context context = nullptr;
         difference_type offset = 0;
 
         CONSTRUCTOR stl_iterator() = default;
         CONSTRUCTOR stl_iterator( t_context arg1, difference_type arg3 ) :
-            context(arg1)o, offset(arg3) {}
+            context(arg1), offset(arg3) {}
         CONSTRUCTOR stl_iterator( const t_self& arg )
         {
             context = arg.context;
@@ -688,13 +688,8 @@ struct array
         PROC operator *() const -> reference { return *(context->data +offset); }
         pointer operator->() { return (context->data +offset); }
 
-        // PROC operator= ( t_self rhs ) -> t_self&
-        // {
-        //     context = rhs.context;
-        //     context->data = rhs.context->data;
-        //     offset = rhs.offset;
-        //     return (*this);
-        // }
+        PROC operator= ( const t_self rhs ) -> t_self&
+        {   this->context = rhs.context; offset = rhs.offset; return (*this); }
 
         COPY_CONSTRUCTOR PROC operator= ( const t_self& rhs ) -> t_self&
         {
@@ -705,53 +700,35 @@ struct array
         }
 
         friend
-        PROC operator+ ( const t_self& lhs, difference_type& rhs ) -> t_self
-        {
-            t_self result = (lhs);
-            result.offset += rhs;
-            return result;
-        }
+        PROC operator+ ( const t_self& lhs, difference_type rhs ) -> t_self
+        {   return { lhs.context, lhs.offset + rhs }; }
 
         friend
         PROC operator+ ( difference_type& lhs, const t_self& rhs ) -> t_self
-        {   t_self result = rhs;
-            result.offset += lhs;
-            return result;
-        }
+        {   return lhs + rhs; }
 
         PROC operator+= ( difference_type arg_offset ) -> t_self&
-        {   offset += arg_offset;
-            return *this;
-        }
+        {   offset += arg_offset; return *this; }
 
         friend
-        PROC operator- ( difference_type& lhs, t_self& rhs ) -> difference_type
-        {   return (lhs - rhs.offset);
-        }
+        PROC operator- ( t_self& lhs, difference_type rhs ) -> difference_type
+        {   return absolute(lhs.offset - rhs); }
 
         PROC operator-= ( difference_type arg_offset ) -> t_self&
-        {   return (*this) += (-arg_offset); }
+        {   offset += (-arg_offset); return *this; }
 
-        PROC operator[]( difference_type arg_offset ) -> reference
-        {   offset += arg_offset;
-            return context->data[offset];
-        }
+        friend
+        PROC operator- ( const t_self& lhs, const t_self& rhs ) -> difference_type
+        {   return std::llabs(lhs.offset - rhs.offset); }
 
-        stl_iterator& operator++() { ++offset; return *this; }
-        stl_iterator operator++(int)
-        {
-            stl_iterator tmp = *this;
-            ++(*this);
-            return tmp;
-        }
+        PROC operator[]( difference_type arg_offset ) const -> reference
+        {   return context->data[ offset + arg_offset ]; }
 
-        stl_iterator& operator--() { --offset; return *this; }
-        stl_iterator operator--(int)
-        {
-            stl_iterator tmp = *this;
-            --(*this);
-            return tmp;
-        }
+        PROC operator++() -> stl_iterator&  { ++offset; return *this; }
+        PROC operator++(int) -> stl_iterator { stl_iterator tmp = *this; ++(*this); return tmp; }
+        PROC operator--() -> stl_iterator& { --offset; return *this; }
+        PROC operator--(int) -> stl_iterator { stl_iterator tmp = *this; --(*this); return tmp; }
+
         // NOTE: const ref is needed to allow rvalues to bind
         friend bool operator==( const stl_iterator& lhs, const stl_iterator& rhs )
         { return (lhs.context->data == rhs.context->data ) && (lhs.offset == rhs.offset ); }
@@ -766,11 +743,11 @@ struct array
         /** True iterator if has not reached passed tail index. End iterators
          * are invalid to dereference */
         friend
-        PROC operator== ( t_const self& lhs, bool rhs ) const -> bool
-        { return valid_offset() ? offset : false; }
+        PROC operator== ( const t_self& lhs, bool rhs ) -> bool
+        { return lhs.valid_offset() ? lhs.offset : false; }
 
         friend
-        PROC operator!= ( t_const self& lhs, bool rhs ) const -> bool
+        PROC operator!= ( const t_self& lhs, bool rhs ) -> bool
         { return (! lhs == rhs); }
     };
 
