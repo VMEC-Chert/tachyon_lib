@@ -293,7 +293,6 @@ struct array
     using t_self = array<T>;
     pointer<T> data = nullptr;
     isize size_ = 0;
-    isize head = 0;
     isize head_size = 0;
     // Enforce RAII
     bool autofree = true;
@@ -374,7 +373,6 @@ struct array
             data.data = new_storage;
             data.size_ = count;
             size_ = count;
-            head = std::min( head, count );
             head_size = std::min( head_size, count );
         }
         else
@@ -400,7 +398,6 @@ struct array
         {
             data = new_storage;
             size_ = count;
-            head = std::min( head, count );
             head_size = std::min( head_size, count );
         }
         else
@@ -427,13 +424,13 @@ struct array
     constexpr
     PROC push_tail( T& item ) -> T&
     {
-        if (head + head_size >= size_)
+        if (head_size >= size_)
         {
             // Greedy, 2x allocation
             bool resize_ok = change_allocation( std::max<isize>(size_, 1) * 2 );
             ERROR_GUARD( resize_ok, "Serious error has occured if a resize failed" );
         }
-        i64 index = head + (head_size++);
+        i64 index = (head_size++);
         data[ index ] = item;
         return data[ index ];
     }
@@ -441,13 +438,13 @@ struct array
     constexpr
     PROC push_tail( T&& item ) -> T&
     {
-        if (head + head_size >= size_)
+        if (head_size >= size_)
         {
             // Greedy, 2x allocation
             bool resize_ok = change_allocation( std::max<isize>(size_, 1) * 2 );
             ERROR_GUARD( resize_ok, "Serious error has occured if a resize failed" );
         }
-        i64 index = head + (head_size++);
+        i64 index = (head_size++);
         data[ index ] = item;
         return data[ index ];
     }
@@ -456,10 +453,10 @@ struct array
     constexpr
     PROC push_tail_unbounded( T item ) -> bool
     {
-        ERROR_GUARD(head + head_size < size_, "Tried to push outside of allocated capacity" );
+        ERROR_GUARD(head_size < size_, "Tried to push outside of allocated capacity" );
         if (head_size >= size_)
         { return false; }
-        data[ head + (head_size++) ] = item;
+        data[ head_size++ ] = item;
         return true;
     }
 
@@ -469,21 +466,21 @@ struct array
         if (head_size == 0)
         { return { .value = {}, .error = true }; }
 
-        result.value = data[ head + head_size - 1 ];
+        result.value = data[ head_size - 1 ];
         --head_size;
         return result;
     }
 
     T&
     FUNCTION tail()
-    { return data[ head+head_size -1 ]; }
+    { return data[ head_size -1 ]; }
 
     T*
     tail_address()
-    { return (data.get() + (head+head_size -1)); }
+    { return (data.get() + (head_size -1)); }
 
     PROC tail_index() -> i64
-    { return (head+head_size -1); }
+    { return (head_size -1); }
 
     T&
     operator []( isize i )
@@ -574,8 +571,7 @@ struct array
        usize. But now I realize I actually just don't want to have compat with
        that stuff. And it complicates my code by having signed compare warnings.
        Which I don't care for. */
-    isize
-    FUNCTION size()
+    PROC size() const -> i64
     {   return head_size; }
 
     PROC back() -> T&
@@ -644,9 +640,9 @@ struct array
     cleanup()
     {
         i64 array_limit = (1ll << 50);
-        i64 start_i = this->head;
-        i64 end_i = ((head + head_size < array_limit) ? (head + head_size) : array_limit );
-        if (head + head_size > array_limit) [[unlikely]]
+        i64 start_i = 0;
+        i64 end_i = ((head_size < array_limit) ? (head_size) : array_limit );
+        if (head_size > array_limit) [[unlikely]]
         {   TYON_ERRORF( "Tried to traverse unrealistically large {} entries, leaking resources. {}",
                          head_size, uid("199f1e05-1b40-4896-8a30-07de6534309f"_uuid) );
             return;
@@ -688,7 +684,7 @@ struct array
         }
 
         PROC operator *() const -> reference { return *(context->data +offset); }
-        pointer operator->() { return (context->data +offset); }
+        PROC operator->() const -> pointer { return (context->data +offset); }
 
         PROC operator= ( const t_self rhs ) -> t_self&
         {   this->context = rhs.context; offset = rhs.offset; return (*this); }
@@ -698,22 +694,22 @@ struct array
         {   return { lhs.context, lhs.offset + rhs }; }
 
         friend
-        PROC operator+ ( difference_type& lhs, const t_self& rhs ) -> t_self
+        PROC operator+ ( difference_type lhs, const t_self& rhs ) -> t_self
         {   return lhs + rhs; }
 
         PROC operator+= ( difference_type arg_offset ) -> t_self&
         {   offset += arg_offset; return *this; }
 
         friend
-        PROC operator- ( t_self& lhs, difference_type rhs ) -> difference_type
-        {   return std::llabs(lhs.offset - rhs); }
+        PROC operator- ( const t_self& lhs, difference_type rhs ) -> t_self
+        {   return {lhs.context, lhs.offset - rhs}; }
 
         PROC operator-= ( difference_type arg_offset ) -> t_self&
         {   offset += (-arg_offset); return *this; }
 
         friend
         PROC operator- ( tcf_self lhs, tcf_self rhs ) -> difference_type
-        {   return std::llabs(lhs.offset - rhs.offset); }
+        {   return lhs.offset - rhs.offset; }
 
         PROC operator[]( difference_type arg_offset ) const -> reference
         {   return context->data[ offset + arg_offset ]; }
@@ -725,42 +721,37 @@ struct array
 
         // NOTE: const ref is needed to allow rvalues to bind
         friend PROC operator==( tcf_self lhs, tcf_self rhs ) -> bool
-        {   return (lhs.context->data == rhs.context->data ) && (lhs.offset == rhs.offset ); }
+        {   return (lhs.context) && (lhs.context == rhs.context) && (lhs.offset == rhs.offset ); }
 
         // NOTE: Reusing == is robust against tweaks and helps with code deduplication
         friend PROC operator!=( tcf_self lhs, tcf_self rhs ) -> bool
         {   return ! (lhs == rhs); }
 
         friend PROC operator< ( tcf_self lhs, tcf_self rhs ) -> bool
-        { return lhs.offset < rhs.offset; }
+        {   return lhs.offset < rhs.offset; }
 
         friend PROC operator<= ( tcf_self lhs, tcf_self rhs ) -> bool
-        { return lhs.offset <= rhs.offset; }
+        {   return lhs.offset <= rhs.offset; }
 
         friend PROC operator> ( tcf_self lhs, tcf_self rhs ) -> bool
-        { return lhs.offset > rhs.offset; }
+        {   return lhs.offset > rhs.offset; }
 
         friend PROC operator>= ( tcf_self lhs, tcf_self rhs ) -> bool
-        { return lhs.offset >= rhs.offset; }
+        {   return lhs.offset >= rhs.offset; }
 
         PROC valid_offset() const -> bool
-        { return (context) && (offset >= 0) && (offset < context->head_size); }
+        {   return (context) && (offset >= 0) && (offset < context->head_size); }
 
-        /** True iterator if has not reached passed tail index. End iterators
-         * are invalid to dereference */
-        friend
-        PROC operator== ( const t_self& lhs, bool rhs ) -> bool
-        { return lhs.valid_offset() ? true : false; }
-
-        friend
-        PROC operator!= ( const t_self& lhs, bool rhs ) -> bool
-        { return ! (lhs == rhs); }
+        explicit
+        operator bool()
+        { return valid_offset(); }
     };
 
     using iterator = stl_iterator;
     stl_iterator begin() const { return stl_iterator{ this, 0 }; }
     stl_iterator end() const { return stl_iterator{ this, size() }; }
 };
+static_assert(std::random_access_iterator<array<int>::stl_iterator>);
 
 
 constexpr i64 linked_list_sentinel = 0;
