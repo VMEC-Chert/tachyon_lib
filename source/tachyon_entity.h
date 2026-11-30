@@ -19,6 +19,29 @@
 
 namespace tyon
 {
+    struct entity_context
+    {
+        std::unordered_map<uid, fstring> names;
+    };
+    // NOTE: Don't need it to be manually initialized currently, it doesn't have
+    // a special dependency because its a fundamental subsystem
+    extern entity_context* g_entity;
+
+    inline
+    PROC entity_register_name( uid id, fstring name ) -> fresult
+    {
+        g_entity->names[ id.uuid ] = name;
+        return true;
+    }
+
+    inline
+    PROC entity_lookup_name( uid arg ) -> fstring_view
+    {
+        fstring_view result;
+        // Sanitize the key
+        bool exists = g_entity->names.find( arg ) != g_entity->names.end();
+        return result;
+    }
 
     template <typename t_entity>
     struct entity_uid

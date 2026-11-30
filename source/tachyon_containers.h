@@ -695,7 +695,7 @@ struct array
 
         friend
         PROC operator+ ( difference_type lhs, const t_self& rhs ) -> t_self
-        {   return lhs + rhs; }
+        {   return rhs + lhs; }
 
         PROC operator+= ( difference_type arg_offset ) -> t_self&
         {   offset += arg_offset; return *this; }
@@ -721,7 +721,7 @@ struct array
 
         // NOTE: const ref is needed to allow rvalues to bind
         friend PROC operator==( tcf_self lhs, tcf_self rhs ) -> bool
-        {   return (lhs.context) && (lhs.context == rhs.context) && (lhs.offset == rhs.offset ); }
+        {   return (lhs.context == rhs.context) && (lhs.offset == rhs.offset ); }
 
         // NOTE: Reusing == is robust against tweaks and helps with code deduplication
         friend PROC operator!=( tcf_self lhs, tcf_self rhs ) -> bool

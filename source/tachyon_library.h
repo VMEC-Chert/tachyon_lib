@@ -1721,7 +1721,7 @@ namespace tyon
         }
 
         constexpr TYON_CUDA_SHARED
-        PROC operator ==( uid rhs ) const -> bool
+        PROC operator ==( const uid& rhs ) const -> bool
         {
             bool difference = (
                 (uuid.d[0]   ^ rhs.uuid.d[0]) |
@@ -1739,7 +1739,6 @@ namespace tyon
                 (uuid.d[12]  ^ rhs.uuid.d[12]) |
                 (uuid.d[13]  ^ rhs.uuid.d[13]) |
                 (uuid.d[14]  ^ rhs.uuid.d[14]) |
-                (uuid.d[15]  ^ rhs.uuid.d[15]) |
                 (uuid.d[15]  ^ rhs.uuid.d[15]));
             return (difference == 0);
         }
@@ -1748,7 +1747,7 @@ namespace tyon
             don't need to, another complained it's not a valid operation, I
             don't even know what to do anymore */
         constexpr TYON_CUDA_SHARED
-        PROC operator !=( uid rhs ) const -> bool
+        PROC operator !=( const uid& rhs ) const -> bool
         {   return ! (*this == rhs);
         }
 
@@ -2362,6 +2361,46 @@ struct fmt::formatter< tyon::uid > : formatter<string_view>
         return formatter<fmt::string_view>::format( result, context );
     }
 };
+
+namespace std
+{
+    template <>
+    struct hash<tyon::uid>
+    {
+        constexpr PROC operator()( const tyon::uid& k ) const noexcept -> std::size_t
+        {
+            using tyon::u64;
+            using tyon::u8;
+            // NOTE(ai_neon): 64-bit golden ratio and MurmurHash3 fmix64 constants
+            constexpr u64 golden_ratio = 0x9e3779b97f4a7c15ULL;
+            constexpr u64 fmix_mul_1   = 0xff51afd7ed558ccdULL;
+            constexpr u64 fmix_mul_2   = 0xc4ceb9fe1a85ec53ULL;
+            constexpr u8  fmix_shift   = 33;
+
+            /** NOTE(ai_neon): Pack 16 raw bytes into two little-endian u64 lanes
+                without memcpy so this stays constexpr and avoids aliasing UB */
+            u64 low = (
+                (u64(k.uuid.d[0]) << 0)  | (u64(k.uuid.d[1]) << 8)  |
+                (u64(k.uuid.d[2]) << 16) | (u64(k.uuid.d[3]) << 24) |
+                (u64(k.uuid.d[4]) << 32) | (u64(k.uuid.d[5]) << 40) |
+                (u64(k.uuid.d[6]) << 48) | (u64(k.uuid.d[7]) << 56) );
+            u64 high = (
+                (u64(k.uuid.d[8])  << 0)  | (u64(k.uuid.d[9])  << 8)  |
+                (u64(k.uuid.d[10]) << 16) | (u64(k.uuid.d[11]) << 24) |
+                (u64(k.uuid.d[12]) << 32) | (u64(k.uuid.d[13]) << 40) |
+                (u64(k.uuid.d[14]) << 48) | (u64(k.uuid.d[15]) << 56) );
+
+            // Fold both 64-bit halves and avalanche bits via fmix64
+            u64 hash_val = low ^ (high * golden_ratio);
+            hash_val ^= hash_val >> fmix_shift;
+            hash_val *= fmix_mul_1;
+            hash_val ^= hash_val >> fmix_shift;
+            hash_val *= fmix_mul_2;
+            hash_val ^= hash_val >> fmix_shift;
+            return static_cast<std::size_t>( hash_val );
+        }
+    };
+}
 
 /* void*
    ::operator new( usize bytes );
