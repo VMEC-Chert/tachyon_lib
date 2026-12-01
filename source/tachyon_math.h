@@ -1497,7 +1497,9 @@ namespace tyon
     /** (Inverse Translation * Inverse Rotation) */
     constexpr
     PROC matrix_view( transform_3d arg ) -> matrix4_f32
-    {   return matrix_translation( arg.translation ) * matrix_rotation( arg.rotation); }
+    {   return matrix_translation( -arg.translation ) *
+        transpose_matrix( matrix_rotation( arg.rotation) ) ;
+        }
 
     constexpr
     PROC matrix_projection_orthographic( scene_camera arg ) -> matrix4_f32
@@ -1843,6 +1845,11 @@ namespace tyon
     constexpr inline f64 f64_nan_signal = std::numeric_limits<f64>::signaling_NaN();
     constexpr inline f64 f64_subnormal_min = std::numeric_limits<f64>::denorm_min();
     constexpr inline f64 f64_max_round_error = std::numeric_limits<f64>::round_error();
+
+
+    struct geometry
+    {
+    };
 
     // TODO: Add front face???
     inline
