@@ -1812,6 +1812,7 @@ namespace tyon
         if (quantity_exceeds_sender) { return false; }
         *sender -= quantity;
         *receiver += quantity;
+        // TODO: Needs to handle overflows
         return true;
     }
 
@@ -1823,8 +1824,50 @@ namespace tyon
         T quantity = *sender;
         *sender = 0;
         *receiver += quantity;
+        // TODO: Needs to handle overflows
         return true;
     }
+
+    /** Inclusive */
+    template <typename T> TYON_CUDA_SHARED constexpr
+    PROC in_range( T value, T min, T max )
+    {   return (value >= min && value <= max); }
+
+    template <typename T> TYON_CUDA_SHARED constexpr
+    PROC in_range_exclusive( T value, T min, T max )
+    {   return (value > min && value < max); }
+
+    template <typename T> TYON_CUDA_SHARED
+    PROC out_range( T value, T min, T max )
+    {   return (value < min || value > max); }
+
+
+    /** NOTE: The reason why we have duplicates is soemtimes I'm working in the
+        debugger and it can't resolve templates because they don't really exist
+        in the executable */
+
+    /** Inclusive */
+    TYON_CUDA_SHARED constexpr
+    PROC in_range_i64( i64 value, i64 min, i64 max )
+    {   return in_range( value, min, max ); }
+
+    TYON_CUDA_SHARED constexpr
+    PROC in_range_exclusive_i64( i64 value, i64 min, i64 max )
+    {   return in_range_exclusive( value, min, max ); }
+
+    /** Inclusive */
+    TYON_CUDA_SHARED constexpr
+    PROC in_range_f32( f32 value, f32 min, f32 max )
+    {   return in_range( value, min, max ); }
+
+    TYON_CUDA_SHARED constexpr
+    PROC in_range_exclusive_f32( f32 value, f32 min, f32 max )
+    {   return in_range_exclusive( value, min, max ); }
+
+    /** Inclusive */
+    TYON_CUDA_SHARED constexpr
+    PROC in_range_f64( f64 value, f64 min, f64 max )
+    {   return in_range( value, min, max ); }
 
     constexpr inline f32 f32_infinity = std::numeric_limits<f32>::infinity();
     constexpr inline f32 f32_epsilon = std::numeric_limits<f32>::epsilon();
@@ -1847,9 +1890,52 @@ namespace tyon
     constexpr inline f64 f64_max_round_error = std::numeric_limits<f64>::round_error();
 
 
-    struct geometry
+    struct mesh_triangle
     {
+        array<v3_f32> vertex_list;
+        constexpr PROC vertexs() -> i64
+        {   ERROR_GUARD( vertex_list.size() % 3 == 0, "One or more triangles are incomplete" );
+            return vertex_list.size() / 3;;
+        }
     };
+
+    struct mesh_quad
+    {
+        array<v3_f32> vertex_list;
+        constexpr PROC vertexs() -> i64
+        {   ERROR_GUARD( vertex_list.size() % 4 == 0, "One or more triangles are incomplete" );
+            return vertex_list.size() / 4;;
+        };
+    };
+
+    struct mesh_triangle_indexed
+    {
+        array<v3_f32> vertex_list;
+        array<v3_f32> indexes;
+        constexpr PROC vertexs() -> i64
+        {   ERROR_GUARD( vertex_list.size() % 3 == 0, "One or more triangles are incomplete" );
+            return vertex_list.size() / 3;;
+        }
+    };
+
+    inline
+    PROC mesh_lines( array<v3_f32> points, f32 thickness ) -> mesh_triangle
+    {
+        mesh_triangle result {};
+        // One square for every point added, 2 triangles, 6 points, duplicated vertices
+        i64 point_count = points.size() * 6;
+        i64 triangle_count = point_count / 3.0;
+        result.vertex_list.change_allocation( points.size() * 3 );
+        ERROR_GUARD( in_range<f32>( thickness, 0, 1e6 ), "Line thickness is unreasonable." );
+        i64 i_limit = points.size();
+        v3_f32 x_point;
+        for (i64 i=0; i < i_limit; ++i)
+        {
+            x_point = points[i];
+            // result.vertex_list.push_tail( )
+        }
+        return result;
+    }
 
     // TODO: Add front face???
     inline
