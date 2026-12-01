@@ -1828,17 +1828,23 @@ namespace tyon
         return true;
     }
 
+    // NOTE: Stupid helper to prevent type deduction
+    template <typename T> struct explicit_t { using type = T; };
+
     /** Inclusive */
-    template <typename T> TYON_CUDA_SHARED constexpr
-    PROC in_range( T value, T min, T max )
+    template <typename T1, typename T2 = T1> TYON_CUDA_SHARED constexpr
+    PROC in_range(
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
     {   return (value >= min && value <= max); }
 
-    template <typename T> TYON_CUDA_SHARED constexpr
-    PROC in_range_exclusive( T value, T min, T max )
+    template <typename T1, typename T2 = T1> TYON_CUDA_SHARED constexpr
+    PROC in_range_exclusive(
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
     {   return (value > min && value < max); }
 
-    template <typename T> TYON_CUDA_SHARED
-    PROC out_range( T value, T min, T max )
+    template <typename T1, typename T2 = T1> TYON_CUDA_SHARED
+    PROC out_range(
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
     {   return (value < min || value > max); }
 
 
@@ -1919,20 +1925,51 @@ namespace tyon
     };
 
     inline
-    PROC mesh_lines( array<v3_f32> points, f32 thickness ) -> mesh_triangle
+    PROC mesh_lines_zy( const array<v3_f32>& points, f32 thickness ) -> mesh_triangle
     {
         mesh_triangle result {};
-        // One square for every point added, 2 triangles, 6 points, duplicated vertices
-        i64 point_count = points.size() * 6;
+        ERROR_GUARD( in_range( thickness, 0, 1e6 ), "Line thickness is unreasonable." );
+        ERROR_GUARD( in_range( points.size(), 2, 1000000 ), "Number of points is unreasonable");
+
+        // One segment for every point added, 2 triangles, 6 points, duplicated vertices
+        i64 point_count = (points.size() - 1) * 6;
         i64 triangle_count = point_count / 3.0;
-        result.vertex_list.change_allocation( points.size() * 3 );
-        ERROR_GUARD( in_range<f32>( thickness, 0, 1e6 ), "Line thickness is unreasonable." );
-        i64 i_limit = points.size();
-        v3_f32 x_point;
+        result.vertex_list.change_allocation( point_count );
+        // -1 to stop early because we're using 2 points at a time
+        i64 i_limit = (points.size() - 1);
+        v3_f32 p1;
+        v3_f32 p2;
+        v3_f32 line_normal;
+        // NOTE: Should be an normal orthoganol to the line specifically in the yz plane
+        // NOTE: The direction is not important, we will take both anyway.
+        v3_f32 orthonormal;
+        f32 half_thick = thickness / 2.0;
         for (i64 i=0; i < i_limit; ++i)
         {
-            x_point = points[i];
-            // result.vertex_list.push_tail( )
+            p1 = points[i];
+            p2 = points[i +1];
+            ERROR_GUARD( p1.x > 0.0 && p2.x > 0.0,
+                         "Function isn't designed for points moving on the x-axis" );
+            constexpr f32 tolerance = 0.05;
+            ERROR_GUARD( p1.y - p2.y < tolerance && p2.z - p2.z, "points is not a valid line" );
+            line_normal = (p2 - p1);
+            orthonormal = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
+            // NOTE: 4 corners of new quad (r and l doesn't mean anything,
+            // they're just a position off to the side of the center line
+            auto r1 = (p1 +  orthonormal * half_thick);
+            auto r2 = (p2 + orthonormal * half_thick);
+            // Invert the direction to get the other side
+            auto l1 = (p1 + -orthonormal * half_thick);
+            auto l2 = (p2 + -orthonormal * half_thick);
+            // Triangulate
+            // First triangle
+            result.vertex_list.push_tail( r1 );
+            result.vertex_list.push_tail( r2 );
+            result.vertex_list.push_tail( l1 );
+            // Second triangle
+            result.vertex_list.push_tail( l1 );
+            result.vertex_list.push_tail( r2 );
+            result.vertex_list.push_tail( l2 );
         }
         return result;
     }
