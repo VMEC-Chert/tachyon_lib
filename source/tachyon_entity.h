@@ -40,6 +40,7 @@ namespace tyon
         fstring_view result;
         // Sanitize the key
         bool exists = g_entity->names.find( arg ) != g_entity->names.end();
+        if (exists) { result = g_entity->names[ arg ]; }
         return result;
     }
 
