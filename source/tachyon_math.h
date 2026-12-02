@@ -2000,8 +2000,30 @@ namespace tyon
         p1 = points[ points.size() -2];
         p2 = points[ points.size() -1 ];
         n2 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
-        r2 = (p2 + n2 * half_thick);
-        l2 = (p2 + -n2 * half_thick);
+        /** If we have a fully enclosed line we can merge the ends and miter them */
+        v3_f32 pf = points[0];
+        bool enclosed_line = (approximate_identity( p2.y, pf.y, 0.05f) &&
+                              approximate_identity( p2.z, pf.z, 0.05f));
+        if (enclosed_line)
+        {
+            v3_f32 nf = vector_normalize( { 0.0, pf.z - p2.z, p2.y - pf.y } );
+            auto miter = (n2 + n1) / (1 + vector_dot( n2, n1));
+            auto miter_f = (n2 + ) / (1 + vector_dot( n2, n1));
+            r2 = (miter * half_thick + p1);
+            l2 = (-miter * half_thick + p1);
+
+            // Edit very first triangles to have mitered corners
+            v3_f32 rf = miter_f * half_thick + pf;
+            v3_f32 lf = -miter_f * half_thick + pf;
+            result.vertex_list[0] = rf;
+            result.vertex_list[2] = lf;
+            result.vertex_list[3] = lf;
+        }
+        else
+        {
+            r2 = (p2 + n2 * half_thick);
+            l2 = (p2 + -n2 * half_thick);
+        }
 
         result.vertex_list.push_tail( r1 );
         result.vertex_list.push_tail( r2 );
