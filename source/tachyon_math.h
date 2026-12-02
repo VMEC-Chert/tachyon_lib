@@ -1949,14 +1949,20 @@ namespace tyon
         i64 i_limit = (points.size() - 1);
         // Last iterated index
         i64 i_last = (i_limit - 1);
-        v3_f32 p1;
-        v3_f32 p2;
+        f32 half_thick = thickness / 2.0f;
+
+        // previous point and current point
+        v3_f32 p1, p2;
+        // right-left vertexes
+        v3_f32 r1, r2, l1, l2;
         // NOTE: Should be an normal orthoganol to the line specifically in the yz plane
-        // NOTE: The direction is not important, we will take both anyway.
-        v3_f32 orthonormal;
-        v3_f32 orthonormal_prev;
-        f32 half_thick = thickness / 2.0;
-        for (i64 i=0; i < i_limit; ++i)
+        // NOTE: The direction is not important, we will calculate both anyway
+        v3_f32 n1 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
+        v3_f32 n2;
+        r1 = (n1 * half_thick + points[0]);
+        l2 = (-n1 * half_thick + points[0]);
+        // SECTION: Create vertexes without triangulation
+        for (i64 i=1; i < i_limit; ++i)
         {
             p1 = points[i];
             p2 = points[i +1];
@@ -1966,28 +1972,20 @@ namespace tyon
             ERROR_GUARD( ! (approximate_identity( p1.y, p2.y, tolerance) &&
                             approximate_identity( p1.z, p2.z, tolerance)),
                          "points is not a valid line" );
-            orthonormal = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
             // NOTE: 4 corners of new quad (r and l doesn't mean anything,
             // they're just a position off to the side of the center line
-            v3_f32, r1, r2, l1, l2;
             bool start_edge = (i == 0);
             bool end_edge = (i == i_last);
-            if (start_edge)
-            {   r1 = (p1 +  orthonormal * half_thick);
-                l1 = (p1 + -orthonormal * half_thick);
-            }
-            else
-            {   r1 = (vector_dot( orthonormal, +))
-            }
+            n2 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
+            auto miter = (end_edge ?
+                          (n2 + n1) / (1 + vector_dot( n2, n1)) :
+                          n2);
+            r1 = (miter * half_thick + p1);
+            l1 = (-miter * half_thick + p1);
 
-            if (end_edge)
-            {   r2 = (p2 + orthonormal * half_thick);
-                l2 = (p2 + -orthonormal * half_thick);
+            r2 = (p2 + n2 * half_thick);
+            l2 = (p2 + -n2 * half_thick);
 
-            }
-            else
-            {
-            }
             // Triangulate
             // First triangle
             result.vertex_list.push_tail( r1 );
@@ -1997,9 +1995,18 @@ namespace tyon
             result.vertex_list.push_tail( l1 );
             result.vertex_list.push_tail( r2 );
             result.vertex_list.push_tail( l2 );
-            // Save the orthonormal so we can use it for corner blending
-            orthonormal_prev = orthonormal;
+            // Save the orthonormal to the previous one so we can use it for corner blending
+            n1 = n2;
         }
+        result.vertex_list.push_tail( r1 );
+        result.vertex_list.push_tail( r2 );
+        result.vertex_list.push_tail( l1 );
+        // Second triangle
+        result.vertex_list.push_tail( l1 );
+        result.vertex_list.push_tail( r2 );
+        result.vertex_list.push_tail( l2 );
+        result.vertex_list.map_procedure( [](v3_f32 arg)
+        {    fmt::print( "[{} {} {}]", arg.x, arg.y, arg.z ); } );
         return result;
     }
 
