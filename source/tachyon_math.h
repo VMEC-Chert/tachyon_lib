@@ -2001,23 +2001,21 @@ namespace tyon
         p2 = points[ points.size() -1 ];
         n2 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
         /** If we have a fully enclosed line we can merge the ends and miter them */
-        v3_f32 pf = points[0];
-        bool enclosed_line = (approximate_identity( p2.y, pf.y, 0.05f) &&
-                              approximate_identity( p2.z, pf.z, 0.05f));
+        v3_f32 pf1 = points[0];
+        v3_f32 pf2 = points[1];
+        bool enclosed_line = (approximate_identity( p2.y, pf1.y, 0.05f) &&
+                              approximate_identity( p2.z, pf1.z, 0.05f));
         if (enclosed_line)
         {
-            v3_f32 nf = vector_normalize( { 0.0, pf.z - p2.z, p2.y - pf.y } );
-            auto miter = (n2 + n1) / (1 + vector_dot( n2, n1));
-            auto miter_f = (n2 + ) / (1 + vector_dot( n2, n1));
-            r2 = (miter * half_thick + p1);
-            l2 = (-miter * half_thick + p1);
+            v3_f32 nf = vector_normalize( { 0.0, pf2.z - pf1.z, pf1.y - pf2.y } );
+            auto miter_f = (nf + n2) / (1 + vector_dot( nf, n2));
+            r2 = (miter_f * half_thick + p2);
+            l2 = (-miter_f * half_thick + p2);
 
-            // Edit very first triangles to have mitered corners
-            v3_f32 rf = miter_f * half_thick + pf;
-            v3_f32 lf = -miter_f * half_thick + pf;
-            result.vertex_list[0] = rf;
-            result.vertex_list[2] = lf;
-            result.vertex_list[3] = lf;
+            // Edit very first triangles to have shared mitered vertexes
+            result.vertex_list[0] = r2;
+            result.vertex_list[2] = l2;
+            result.vertex_list[3] = l2;
         }
         else
         {
