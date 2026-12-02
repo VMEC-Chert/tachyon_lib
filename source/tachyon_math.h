@@ -1880,6 +1880,11 @@ namespace tyon
     PROC approximate_identity( T v1, T v2, T tolerance ) -> bool
     {   return absolute<T>( v1-v2 ) < tolerance; }
 
+    template <typename T> constexpr
+    PROC near_zero( T value, T tolerance ) -> bool
+    {   return absolute<T>( value ) < tolerance; }
+
+
     constexpr inline f32 f32_infinity = std::numeric_limits<f32>::infinity();
     constexpr inline f32 f32_epsilon = std::numeric_limits<f32>::epsilon();
     constexpr inline f32 f32_high = std::numeric_limits<f32>::max();
@@ -1953,7 +1958,7 @@ namespace tyon
         {
             p1 = points[i];
             p2 = points[i +1];
-            ERROR_GUARD( p1.x > 0.0 && p2.x > 0.0,
+            ERROR_GUARD( near_zero( p1.x, 0.05f ) && near_zero( p1.x, 0.05f ),
                          "Function isn't designed for points moving on the x-axis" );
             constexpr f32 tolerance = 0.05;
             ERROR_GUARD( approximate_identity( p1.y, p1.y, tolerance) &&
