@@ -1941,15 +1941,14 @@ namespace tyon
         ERROR_GUARD( in_range( thickness, 0, 1e6 ), "Line thickness is unreasonable." );
         ERROR_GUARD( in_range( points.size(), 2, 1000000 ), "Number of points is unreasonable");
 
-        // One segment for every point added, 2 triangles, 6 points, duplicated vertices
+        // One quad for every point added -1 for the end not being paired, 2
+        // triangles, 6 points, duplicated vertices
         i64 point_count = (points.size() - 1) * 6;
-        i64 triangle_count = point_count / 3.0;
         result.vertex_list.change_allocation( point_count );
         // -1 to stop early because we're using 2 points at a time
         i64 i_limit = (points.size() - 1);
         v3_f32 p1;
         v3_f32 p2;
-        v3_f32 line_normal;
         // NOTE: Should be an normal orthoganol to the line specifically in the yz plane
         // NOTE: The direction is not important, we will take both anyway.
         v3_f32 orthonormal;
@@ -1958,11 +1957,11 @@ namespace tyon
         {
             p1 = points[i];
             p2 = points[i +1];
-            ERROR_GUARD( near_zero( p1.x, 0.05f ) && near_zero( p1.x, 0.05f ),
+            ERROR_GUARD( near_zero( p1.x, 0.05f ) && near_zero( p2.x, 0.05f ),
                          "Function isn't designed for points moving on the x-axis" );
             constexpr f32 tolerance = 0.05;
-            ERROR_GUARD( approximate_identity( p1.y, p1.y, tolerance) &&
-                         approximate_identity( p2.z, p2.z, tolerance),
+            ERROR_GUARD( ! (approximate_identity( p1.y, p2.y, tolerance) &&
+                            approximate_identity( p1.z, p2.z, tolerance)),
                          "points is not a valid line" );
             orthonormal = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
             // NOTE: 4 corners of new quad (r and l doesn't mean anything,
