@@ -1943,16 +1943,16 @@ namespace tyon
 
         // One quad for every point added -1 for the end not being paired, 2
         // triangles, 6 points, duplicated vertices
-        i64 point_count = (points.size() - 1) * 6;
-        result.vertex_list.change_allocation( point_count );
+        i64 vertex_count = (points.size() - 1) * 6;
+        result.vertex_list.change_allocation( vertex_count );
         // -1 to stop early because we're using 2 points at a time
         i64 i_limit = (points.size() - 1);
         // Last iterated index
-        i64 i_last = (i_limit - 1);
         f32 half_thick = thickness / 2.0f;
 
         // previous point and current point
-        v3_f32 p1, p2;
+        v3_f32 p1 = points[0];
+        v3_f32 p2 = points[0 +1];
         // right-left vertexes
         v3_f32 r1, r2, l1, l2;
         // NOTE: Should be an normal orthoganol to the line specifically in the yz plane
@@ -1960,7 +1960,7 @@ namespace tyon
         v3_f32 n1 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
         v3_f32 n2;
         r1 = (n1 * half_thick + points[0]);
-        l2 = (-n1 * half_thick + points[0]);
+        l1 = (-n1 * half_thick + points[0]);
         // SECTION: Create vertexes without triangulation
         for (i64 i=1; i < i_limit; ++i)
         {
@@ -1974,17 +1974,11 @@ namespace tyon
                          "points is not a valid line" );
             // NOTE: 4 corners of new quad (r and l doesn't mean anything,
             // they're just a position off to the side of the center line
-            bool start_edge = (i == 0);
-            bool end_edge = (i == i_last);
             n2 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
-            auto miter = (end_edge ?
-                          (n2 + n1) / (1 + vector_dot( n2, n1)) :
-                          n2);
-            r1 = (miter * half_thick + p1);
-            l1 = (-miter * half_thick + p1);
-
-            r2 = (p2 + n2 * half_thick);
-            l2 = (p2 + -n2 * half_thick);
+            // TODO: needs to check for >0.5 turn swings
+            auto miter = (n2 + n1) / (1 + vector_dot( n2, n1));
+            r2 = (miter * half_thick + p1);
+            l2 = (-miter * half_thick + p1);
 
             // Triangulate
             // First triangle
@@ -1997,7 +1991,18 @@ namespace tyon
             result.vertex_list.push_tail( l2 );
             // Save the orthonormal to the previous one so we can use it for corner blending
             n1 = n2;
+            // Save 2 adjoining vertexes too
+            r1 = r2;
+            l1 = l2;
         }
+        // Last quad, give the final points a non-mitered end
+        // NOTE: Consider capping the lines
+        p1 = points[ points.size() -2];
+        p2 = points[ points.size() -1 ];
+        n2 = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
+        r2 = (p2 + n2 * half_thick);
+        l2 = (p2 + -n2 * half_thick);
+
         result.vertex_list.push_tail( r1 );
         result.vertex_list.push_tail( r2 );
         result.vertex_list.push_tail( l1 );
@@ -2005,8 +2010,9 @@ namespace tyon
         result.vertex_list.push_tail( l1 );
         result.vertex_list.push_tail( r2 );
         result.vertex_list.push_tail( l2 );
-        result.vertex_list.map_procedure( [](v3_f32 arg)
-        {    fmt::print( "[{} {} {}]", arg.x, arg.y, arg.z ); } );
+        result.vertex_list.map_procedure( [](v3_f32 arg) {
+            fmt::print( "[{} {} {}]", arg.x, arg.y, arg.z ); } );
+        ERROR_GUARD( result.vertex_list.size() == vertex_count, "Wrong number of verticies" );
         return result;
     }
 
