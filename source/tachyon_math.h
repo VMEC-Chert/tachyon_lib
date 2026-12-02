@@ -1875,6 +1875,11 @@ namespace tyon
     PROC in_range_f64( f64 value, f64 min, f64 max )
     {   return in_range( value, min, max ); }
 
+    /** Returns true is two very are extremely close to within a tolerance */
+    template <typename T> constexpr
+    PROC approximate_identity( T v1, T v2, T tolerance ) -> bool
+    {   return absolute<T>( v1-v2 ) < tolerance; }
+
     constexpr inline f32 f32_infinity = std::numeric_limits<f32>::infinity();
     constexpr inline f32 f32_epsilon = std::numeric_limits<f32>::epsilon();
     constexpr inline f32 f32_high = std::numeric_limits<f32>::max();
@@ -1951,8 +1956,9 @@ namespace tyon
             ERROR_GUARD( p1.x > 0.0 && p2.x > 0.0,
                          "Function isn't designed for points moving on the x-axis" );
             constexpr f32 tolerance = 0.05;
-            ERROR_GUARD( p1.y - p2.y < tolerance && p2.z - p2.z, "points is not a valid line" );
-            line_normal = (p2 - p1);
+            ERROR_GUARD( approximate_identity( p1.y, p1.y, tolerance) &&
+                         approximate_identity( p2.z, p2.z, tolerance),
+                         "points is not a valid line" );
             orthonormal = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
             // NOTE: 4 corners of new quad (r and l doesn't mean anything,
             // they're just a position off to the side of the center line
