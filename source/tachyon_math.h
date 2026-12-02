@@ -1947,11 +1947,14 @@ namespace tyon
         result.vertex_list.change_allocation( point_count );
         // -1 to stop early because we're using 2 points at a time
         i64 i_limit = (points.size() - 1);
+        // Last iterated index
+        i64 i_last = (i_limit - 1);
         v3_f32 p1;
         v3_f32 p2;
         // NOTE: Should be an normal orthoganol to the line specifically in the yz plane
         // NOTE: The direction is not important, we will take both anyway.
         v3_f32 orthonormal;
+        v3_f32 orthonormal_prev;
         f32 half_thick = thickness / 2.0;
         for (i64 i=0; i < i_limit; ++i)
         {
@@ -1966,11 +1969,25 @@ namespace tyon
             orthonormal = vector_normalize( { 0.0, p2.z - p1.z, p1.y - p2.y } );
             // NOTE: 4 corners of new quad (r and l doesn't mean anything,
             // they're just a position off to the side of the center line
-            auto r1 = (p1 +  orthonormal * half_thick);
-            auto r2 = (p2 + orthonormal * half_thick);
-            // Invert the direction to get the other side
-            auto l1 = (p1 + -orthonormal * half_thick);
-            auto l2 = (p2 + -orthonormal * half_thick);
+            v3_f32, r1, r2, l1, l2;
+            bool start_edge = (i == 0);
+            bool end_edge = (i == i_last);
+            if (start_edge)
+            {   r1 = (p1 +  orthonormal * half_thick);
+                l1 = (p1 + -orthonormal * half_thick);
+            }
+            else
+            {   r1 = (vector_dot( orthonormal, +))
+            }
+
+            if (end_edge)
+            {   r2 = (p2 + orthonormal * half_thick);
+                l2 = (p2 + -orthonormal * half_thick);
+
+            }
+            else
+            {
+            }
             // Triangulate
             // First triangle
             result.vertex_list.push_tail( r1 );
@@ -1980,6 +1997,8 @@ namespace tyon
             result.vertex_list.push_tail( l1 );
             result.vertex_list.push_tail( r2 );
             result.vertex_list.push_tail( l2 );
+            // Save the orthonormal so we can use it for corner blending
+            orthonormal_prev = orthonormal;
         }
         return result;
     }
