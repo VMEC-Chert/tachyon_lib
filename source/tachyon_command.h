@@ -131,6 +131,7 @@ namespace tyon
 
     struct command_context
     {
+        entity_list<command_property> properties_;
         array<command_property> properties;
         /** Before processing */
         array<fstring> command_string_queue;

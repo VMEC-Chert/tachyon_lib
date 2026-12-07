@@ -2049,11 +2049,15 @@ namespace tyon
         // Derference Operator
         TYON_CUDA_SHARED
         PROC operator* ()  -> T&
-        {   return (*data); }
+        {   ERROR_GUARD( data, "Dereferenced a null pointer" );
+            return (*data);
+        }
 
         TYON_CUDA_SHARED
         PROC operator-> () -> T*
-        {   return (data)  ;}
+        {   ERROR_GUARD( data, "Dereferenced a null pointer" );;
+            return (data);
+        }
 
         TYON_CUDA_SHARED
         PROC operator[] ( i64 i ) -> T&
