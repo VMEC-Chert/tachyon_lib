@@ -1560,8 +1560,8 @@ namespace tyon
     }
 
     constexpr
-    PROC v3_f32_fru( f32 right, f32 up ) -> v3_f32
-    {   return v3_f32{ 0.0, right, up };
+    PROC v2_fru_v3( v2_f32 arg ) -> v3_f32
+    {   return v3_f32{ 0.0, arg.x, arg.y };
     }
 
     constexpr
