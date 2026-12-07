@@ -62,6 +62,8 @@ struct logger
     bool console_output_enabled = true;
     bool string_output_enabled = true;
     i64 repeat_message_count = 0;
+    i64 stdout_error_count = 0;
+    i64 file_write_error_count = 0;
 
     std::mutex write_lock;
     fstring log_filename = "latest.log";

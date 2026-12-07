@@ -796,8 +796,9 @@ namespace tyon
                     if (console_output_enabled)
                     {
                         // command_ansi_control( ansi_control::cursor_move_home );
-                        fmt::print( fmt::emphasis::bold | fmt::fg(fmt::color::red), "{} \n",
-                                    formatted_message );
+                        try { fmt::print( fmt::emphasis::bold | fmt::fg(fmt::color::red), "{} \n",
+                                    formatted_message ); }
+                        catch (...){  ++stdout_error_count; }
                     }
                     break;
 
@@ -808,7 +809,8 @@ namespace tyon
                     {
                         command_ansi_control( ansi_control::line_clear_entire );
                         command_ansi_control( ansi_control::cursor_move_home );
-                        fmt::print( "[repeat {}]", repeat_message_count );
+                        try { fmt::print( "[repeat {}]", repeat_message_count ); }
+                        catch (...){  ++stdout_error_count; }
                         /** Reset to home again even though we don't have to to
                          * minimize disruption due to the cursor position being
                          * disrupted. May happen if somebody else prints to the
@@ -818,20 +820,33 @@ namespace tyon
                     }
                     else if (console_output_enabled)
                     {
-                        fmt::print( "{} \n", formatted_message ); }
+                        /** NOTE: Every once in a while a spurious write bug
+                        appears, stdout is non-essential, file writing is more
+                        important, so we won't catch it at all and just mark a
+                        lightweight error */
+                        try { fmt::print( "{} \n", formatted_message ); }
+                        catch (...){  ++stdout_error_count; }
+
+                    }
             }
             fflush( stdout );
 
             if (string_output_enabled)
             {
-                formatted_message += '\n';
-                // Write to log file if possible
-                if (log_file == nullptr)
-                { log_file = fopen( this->log_filename.c_str(), "w" ); }
-                if (log_file)
-                { fwrite( formatted_message.data(), 1, formatted_message.size(), log_file ); }
-                // TODO: Need to add platform specific filesystem sync
-                fflush( log_file );
+                try
+                {
+                    formatted_message += '\n';
+                    // Write to log file if possible
+                    if (log_file == nullptr)
+                    { log_file = fopen( this->log_filename.c_str(), "w" ); }
+                    if (log_file)
+                    { fwrite( formatted_message.data(), 1, formatted_message.size(), log_file ); }
+                    // TODO: Need to add platform specific filesystem sync
+                    fflush( log_file );
+                }
+                // TODO: Something has gone terribly wrong and we're about to
+                // lose some logs quickly try to do something.
+                catch (...) { ++file_write_error_count; }
             }
         }
         std::swap( g_logger, g_switch_logger );
