@@ -286,7 +286,7 @@ namespace tyon
         // Constructors
         TYON_CUDA_SHARED constexpr CONSTRUCTOR v2_f32::v2_f32() : x(0.0f), y(0.0f) {}
         TYON_CUDA_SHARED constexpr CONSTRUCTOR v2_f32::v2_f32( f32 arg) : x(arg), y(arg) {}
-        TYON_CUDA_SHARED constexpr CONSTRUCTOR v2_f32::v2_f32( f32 x, f32 y) : x(x), y(y) {}
+        TYON_CUDA_SHARED constexpr CONSTRUCTOR v2_f32::v2_f32( f32 x_, f32 y_) : x(x_), y(y_) {}
 
         // Operators
         // Addition
