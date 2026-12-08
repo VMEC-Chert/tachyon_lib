@@ -57,9 +57,6 @@ namespace tyon
         explicit constexpr
         CONSTRUCTOR entity_uid( u128 _uuid ) : id(0), uuid( _uuid ) {}
         explicit constexpr
-        CONSTRUCTOR entity_uid( i64 _id )
-            : id(_id), uuid() { }
-        explicit constexpr
         COPY_CONSTRUCTOR entity_uid( const t_self& arg )
             : id(arg.id), uuid(arg.uuid) { }
         /** deleted move constructor required for function returns */
@@ -153,6 +150,9 @@ namespace tyon
         return context->entities.linear_search( [id]( T& arg ) {
             return arg.id == id; });
     }
+    template <typename T>
+    PROC entity_search_id( entity_list<T>* context, entity_uid<T> id ) -> search_result<T>
+    {   return entity_search_id<T>( context, id ); }
 
     template <typename T>
     PROC entity_search_name( entity_list<T>* context, fstring name ) -> search_result<T>
