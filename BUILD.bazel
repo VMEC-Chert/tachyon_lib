@@ -79,7 +79,7 @@ cc_shared_library(
     shared_lib_name = "libtachyon_library.so",
     deps = [":tachyon_library"],
     visibility = ["//visibility:public"],
-    user_link_flags=["-Wl,--export-dynamic"]
+    # user_link_flags=["-Wl,--export-dynamic"]
 )
 
 cc_test(

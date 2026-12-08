@@ -493,7 +493,7 @@ namespace tyon
             T* result = nullptr;
             if (std::is_constant_evaluated() == false)
             {
-                PROFILE_SCOPE_FUNCTION();
+                // PROFILE_SCOPE_FUNCTION();
                 i64 size_bytes = (sizeof(T) * count);
                 i64 alignment = memory_padding( alignof(T), result );
                 result = allocate_raw( size_bytes + alignment );
