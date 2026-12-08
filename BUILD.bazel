@@ -9,23 +9,8 @@ load("@rules_cc//cc:defs.bzl",
 # function of all the configurations yet.
 
 cc_library(
-    name = "tachyon_library",
+    name = "tachyon_library_headers",
     visibility = ["//visibility:public"],
-    linkstatic = True,
-    srcs = [
-        "source/tachyon_allocators.cpp",
-        "source/tachyon_assets.cpp",
-        "source/tachyon_config.cpp",
-        "source/tachyon_command.cpp",
-        "source/tachyon_containers.cpp",
-        "source/tachyon_entity.cpp",
-        "source/tachyon_library.cpp",
-        "source/tachyon_math.cpp",
-        "source/tachyon_platform_common.cpp",
-        "source/tachyon_platform_linux.cpp",
-        "source/tachyon_platform_windows.cpp",
-        "source/tachyon_threading.cpp",
-    ],
     hdrs = [
         "source/include_tachyon_lib_core.h",
         "source/include_tracy.h",
@@ -52,6 +37,27 @@ cc_library(
         "source",
         "source/build_control",
     ],
+)
+
+cc_library(
+    name = "tachyon_library",
+    visibility = ["//visibility:public"],
+    linkstatic = True,
+    alwayslink = True,
+    srcs = [
+        "source/tachyon_allocators.cpp",
+        "source/tachyon_assets.cpp",
+        "source/tachyon_config.cpp",
+        "source/tachyon_command.cpp",
+        "source/tachyon_containers.cpp",
+        "source/tachyon_entity.cpp",
+        "source/tachyon_library.cpp",
+        "source/tachyon_math.cpp",
+        "source/tachyon_platform_common.cpp",
+        "source/tachyon_platform_linux.cpp",
+        "source/tachyon_platform_windows.cpp",
+        "source/tachyon_threading.cpp",
+    ],
     defines = [
         "TYON_REFLECTION_BAZEL_BUILD",
         "TYON_FMTLIB_HEADER_ONLY=0"
@@ -59,11 +65,11 @@ cc_library(
     cxxopts = [
         "-std=c++20",
         "-Wno-c++11-compat",
-        "-include",
-        "include_tachyon_lib_core.h",
+        "-include", "include_tachyon_lib_core.h",
     ],
     linkopts = [ "-luuid" ],
     deps = [
+        ":tachyon_library_headers",
         "@fmt",
     ]
 )
@@ -72,7 +78,8 @@ cc_shared_library(
     name = "tachyon_library_shared",
     shared_lib_name = "libtachyon_library.so",
     deps = [":tachyon_library"],
-    visibility = ["//visibility:public"]
+    visibility = ["//visibility:public"],
+    user_link_flags=["-Wl,--export-dynamic"]
 )
 
 cc_test(
@@ -82,8 +89,6 @@ cc_test(
     ]
     + glob( ["source/tests/ai_generated/*.cpp"] ),
     deps = ["//:tachyon_library", '@catch2//:catch2_main'],
-    # Don't think I need linkstatic right now
-    # linkstatic = True,
     cxxopts = [
     "-Wno-c++11-compat",
     ]
