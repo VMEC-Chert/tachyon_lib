@@ -89,7 +89,7 @@ PROC memory_heap_allocator::allocate_raw( isize bytes, isize alignment ) -> raw_
         stats.churn_bytes += bytes;
         stats.user_allocated += bytes;
         // TracyAllocN( result , bytes, "memory_system_allocator" );
-        fmt::println( "Allocated {} bytes With alignment {}", bytes, alignment );
+        // fmt::println( "Allocated {} bytes With alignment {}", bytes, alignment );
         ERROR_GUARD( bytes != 0, "");
         return result;
     }

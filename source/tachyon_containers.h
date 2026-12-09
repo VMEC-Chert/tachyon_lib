@@ -344,6 +344,8 @@ struct array
     PROC change_allocation( isize count ) -> bool
     {
         i_memory_allocator* allocator = (data.allocator() ? data.allocator() : g_allocator);
+        i_allocator* old_allocator = allocator;
+        data.allocator_set( allocator );
         T* new_storage = allocator->allocate_raw( count * sizeof(T), alignof(T) );
         T* old_storage = data;
         // TODO: Does this really make sense to placement new the full range?
@@ -366,6 +368,7 @@ struct array
                 std::destroy_at( &this->data[i] );
             }
             allocator->deallocate( (void*)(old_storage) );
+            data = nullptr;
         }
         // Fallthrough and assign new storage even if data is nullptr (first allocation)
         if (new_storage)
