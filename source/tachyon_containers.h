@@ -355,7 +355,6 @@ struct array
         i64 new_size = std::min( size(), count );
         // Modify internal state
         data.allocator_set( new_allocator );
-        data = nullptr;
         if (count < 0) {return false; }
 
         // TODO: Does this really make sense to placement new the full range?
@@ -364,12 +363,17 @@ struct array
         {
             if (new_storage)
             {
+                self.data = nullptr;
                 // Copy over active range
                 for (i64 i=0; i < new_size; ++i )
                 {   ::new( new_storage + i ) T( std::move( old_storage[i] )); }
                 // Default initialize inactive range
                 for (i64 i=new_size; i < count; ++i )
                 {   ::new( new_storage + i ) T{}; }
+                self.data.data = new_storage;
+                self.data.size_ = count;
+                self.size_ = count;
+                self.head_size = std::min( head_size, count );
             }
             // Destroy all old range to ensure proper cleanup
             // TODO: Can be made fast for no-destructor friendly types
@@ -377,16 +381,17 @@ struct array
             {   std::destroy_at( old_storage + i ); }
             old_allocator->deallocate( raw_pointer(old_storage) );
         }
-        // Fallthrough and assign new storage even if data is nullptr (first allocation)
-        if (new_storage)
+        else if (new_storage)
         {
+            new(new_storage) T[count] {};
             self.data.data = new_storage;
             self.data.size_ = count;
             self.size_ = count;
             self.head_size = std::min( head_size, count );
         }
-        else
-        { return false; }
+        bool bad_allocation (new_storage == nullptr && count != 0);
+        if (bad_allocation)
+        {   return false; }
         ERROR_GUARD( in_range( self.size_, 0, 100'00'000'000 ), "bogus size" );
         ERROR_GUARD( in_range( self.head_size, 0, 100'00'000'000 ), "bogus size" );
         return true;
@@ -486,7 +491,9 @@ struct array
 
     T*
     tail_address()
-    { return (data.get() + (head_size -1)); }
+    {   ERROR_GUARD( in_range( size(), 1, 100'000'000'000 ), "invalid tail" );
+        return (data.get() + (head_size -1));
+    }
 
     PROC tail_index() -> i64
     { return (head_size -1); }
@@ -494,20 +501,20 @@ struct array
     T&
     operator []( isize i )
     {
-        ERROR_GUARD( (i >= 0) && (i < size_), "Tried to access index ouside of bounds" );
+        ERROR_GUARD( in_range( i, 0, size() - 1 ), "Tried to access index ouside of bounds" );
         return data[std::clamp<i64>( i, 0, size_ )];
     }
 
     T&
     operator []( isize i ) const
     {
-        ERROR_GUARD( (i >= 0) && (i < size_), "Tried to access index ouside of bounds" );
+        ERROR_GUARD( in_range( i, 0, size() - 1 ), "Tried to access index ouside of bounds" );
         return data[std::clamp<i64>( i, 0, size_ )];
     }
 
     PROC address( isize i ) -> T*
     {
-        ERROR_GUARD( (i >= 0) || (i < size_), "Tried to access index ouside of bounds" );
+        ERROR_GUARD( in_range( i, 0, size() - 1 ), "Tried to access index ouside of bounds" );
         return (T*)(data + std::clamp<i64>( i, 0, size_ ));
     }
 
@@ -540,15 +547,14 @@ struct array
     reset()
     {
         // Default init old
-        new(data) T[head_size]{};
+        cleanup();
         head_size = 0;
     }
 
     void
     clear()
     {
-        // Default init old
-        new(data) T[head_size]{};
+        reset();
     }
 
     // std::vector compat
@@ -648,19 +654,11 @@ struct array
     void
     cleanup()
     {
-        i64 array_limit = (1ll << 50);
-        i64 start_i = 0;
-        i64 end_i = ((head_size < array_limit) ? (head_size) : array_limit );
-        if (head_size > array_limit) [[unlikely]]
-        {   TYON_ERRORF( "Tried to traverse unrealistically large {} entries, leaking resources. {}",
-                         head_size, uid("199f1e05-1b40-4896-8a30-07de6534309f"_uuid) );
-            return;
-        }
-
-        for (i64 i=start_i; i < end_i; ++i )
-        {   this->data[i].~T(); }
-        // C++17 alternative
-        // std::destroy_n( this->data, this->head_size );
+        for (i64 i=0; i < size_; ++i )
+        {   std::destroy_at( (data + i).get() ); }
+        data = nullptr;
+        size_ = 0;
+        head_size = 0;
     }
 
     DESTRUCTOR ~array()
