@@ -346,10 +346,10 @@ struct array
         i_memory_allocator* allocator = (data.allocator() ? data.allocator() : g_allocator);
         T* new_storage = allocator->allocate_raw( count * sizeof(T), alignof(T) );
         T* old_storage = data;
-        ERROR_GUARD( new_storage != nullptr, "Allocation failed" );
         // TODO: Does this really make sense to placement new the full range?
         // This could just be the active range
-        new(new_storage) T[count] {};
+        if (new_storage)
+        {   new(new_storage) T[count] {}; }
         if (old_storage)
         {
             // Copy over active range

@@ -81,18 +81,28 @@ PROC memory_heap_allocator::allocate_raw( isize bytes, isize alignment ) -> raw_
     PROC memory_system_allocator::allocate_raw( isize bytes, isize alignment ) -> raw_pointer
     {
         PROFILE_SCOPE_FUNCTION();
+        bool invalid_size = in_range(bytes, 1, 100_GiB) == false;
+        if (invalid_size) { return nullptr; }
+        raw_pointer result = malloc( bytes + 10000 );
+        memory_zero_raw( result, bytes );
         stats.churn++;
         stats.churn_bytes += bytes;
         stats.user_allocated += bytes;
-        return malloc( bytes );
+        // TracyAllocN( result , bytes, "memory_system_allocator" );
+        fmt::println( "Allocated {} bytes With alignment {}", bytes, alignment );
+        ERROR_GUARD( bytes != 0, "");
+        return result;
     }
 
     PROC memory_system_allocator::allocate_raw_fast( i64 bytes, isize alignment ) -> raw_pointer
     {
         PROFILE_SCOPE_FUNCTION();
-        stats.churn++;
+        stats.os_reserved += bytes;
+        stats.os_physical += bytes;
+        ++stats.churn;
         stats.churn_bytes += bytes;
         stats.user_allocated += bytes;
+        ++stats.allocations;
         return malloc( bytes );
     }
 
@@ -100,12 +110,12 @@ PROC memory_heap_allocator::allocate_raw( isize bytes, isize alignment ) -> raw_
     PROC memory_system_allocator::allocate_relocate( void* reference, i64 bytes ) -> raw_pointer
     {
         PROFILE_SCOPE_FUNCTION();
-        TYON_BREAK();
-        return nullptr;
+        return realloc( reference, bytes );
     }
 
     PROC memory_system_allocator::deallocate( void* address ) -> void
     {
+        ++stats.deallocations;
         PROFILE_SCOPE_FUNCTION();
         free( address );
     }
@@ -114,6 +124,7 @@ PROC memory_heap_allocator::allocate_raw( isize bytes, isize alignment ) -> raw_
     PROC memory_system_allocator::blank_all() -> void
     {
         PROFILE_SCOPE_FUNCTION();
+        ++stats.blanked_blocks;
         TYON_BREAK();
     }
 

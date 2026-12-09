@@ -29,15 +29,15 @@ struct heap_entry
     /** Actual address given out by the API, acts as an identifier */
     raw_pointer data;
     /** Offset in bytes from block start */
-    i64 position;
+    i64 position {};
     /** Absolute capaciy of this entry */
-    i64 size;
+    i64 size {};
     /** Actual size used by an allocated object, 0 if unallocated. */
-    i64 active_size;
+    i64 active_size {};
     /** If not 0 or 1 means the allocated object needs to be placed on a multiple address */
-    i64 alignment;
+    i64 alignment {};
     // User specified ID to disambiguate between different entries
-    i32 id;
+    i32 id {};
 };
 
 struct memory_heap_allocator final : i_allocator
@@ -45,7 +45,7 @@ struct memory_heap_allocator final : i_allocator
     // Required for self-calls
     std::recursive_mutex lock;
     i64 max_tracked_allocations = 10000;
-    allocator_info stats;
+    allocator_info stats {};
 
     CONSTRUCTOR memory_heap_allocator();
 

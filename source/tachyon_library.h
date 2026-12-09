@@ -471,18 +471,18 @@ namespace tyon
 
     struct allocator_info
     {
-        isize os_reserved;
-        isize os_physical;
-        isize user_allocated;
-        i64 churn;
-        isize churn_bytes;
-        i64 allocations;
-        i64 deallocations;
-        i64 blanked_blocks;
-        i64 blocks;
-        isize block_size;
-        isize os_page_size;
-        isize os_large_page_size;
+        isize os_reserved {};
+        isize os_physical {};
+        isize user_allocated {};
+        i64 churn {};
+        isize churn_bytes {};
+        i64 allocations {};
+        i64 deallocations {};
+        i64 blanked_blocks {};
+        i64 blocks {};
+        isize block_size {};
+        isize os_page_size {};
+        isize os_large_page_size {};
     };
 
     struct i_allocator
@@ -494,9 +494,9 @@ namespace tyon
             if (std::is_constant_evaluated() == false)
             {
                 // PROFILE_SCOPE_FUNCTION();
+                ERROR_GUARD( count >= 0, "" );
                 i64 size_bytes = (sizeof(T) * count);
-                i64 alignment = memory_padding( alignof(T), result );
-                result = allocate_raw( size_bytes + alignment );
+                result = allocate_raw( size_bytes, alignof(T) );
                 // Placement New - default allocate storage
                 new(result) T[count] {};
             }

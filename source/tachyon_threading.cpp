@@ -54,9 +54,9 @@ PROC thread_self_init( thread_options options ) -> fresult
     ERROR_GUARD( (options.scratch_block_size > 0) && (options.scratch_block_size < 10_GiB),
                  "allocator block sizes must be reasonable" );
 
-    g_thread->permanant = memory_allocate_raw( sizeof(memory_stack_allocator) );
-    new(g_thread->permanant) memory_stack_allocator( options.permanant_block_size );
-    g_thread->scratch = memory_allocate_raw( sizeof(memory_stack_allocator) );
+    g_thread->permanant = g_root_allocator;
+    g_thread->scratch = new memory_stack_allocator{ options.scratch_block_size };
+    // new(g_thread->permanant) memory_stack_allocator( options.permanant_block_size );
     new(g_thread->scratch) memory_stack_allocator( options.scratch_block_size );
     return true;
 }
