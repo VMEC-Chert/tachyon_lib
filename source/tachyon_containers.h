@@ -4,6 +4,9 @@
 namespace tyon
 {
 
+FORWARD template <typename T1, typename T2 = T1> TYON_CUDA_SHARED constexpr
+PROC in_range( T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )  -> T1;
+
 template <typename T>
 struct search_result
 {
@@ -343,46 +346,49 @@ struct array
     constexpr
     PROC change_allocation( isize count ) -> bool
     {
-        i_memory_allocator* allocator = (data.allocator() ? data.allocator() : g_allocator);
-        i_allocator* old_allocator = allocator;
-        data.allocator_set( allocator );
-        T* new_storage = allocator->allocate_raw( count * sizeof(T), alignof(T) );
-        T* old_storage = data;
+        auto& self = *this;
+        i_allocator* old_allocator = self.data.allocator();
+        i_allocator* new_allocator = (old_allocator ? old_allocator : g_allocator);
+        T* new_storage = new_allocator->allocate_raw( count * sizeof(T), alignof(T) );
+        T* old_storage = self.data;
+        i64 old_size = data.size_;
+        i64 new_size = std::min( size(), count );
+        // Modify internal state
+        data.allocator_set( new_allocator );
+        data = nullptr;
+        if (count < 0) {return false; }
+
         // TODO: Does this really make sense to placement new the full range?
         // This could just be the active range
-        if (new_storage)
-        {   new(new_storage) T[count] {}; }
-        if (old_storage)
+        if (old_storage && old_allocator)
         {
-            // Copy over active range
-            i64 new_size = std::min( size(), count );
-            for (i64 i=0; i < new_size; ++i )
+            if (new_storage)
             {
-                new_storage[i] = std::move( data[i] );
+                // Copy over active range
+                for (i64 i=0; i < new_size; ++i )
+                {   ::new( new_storage + i ) T( std::move( old_storage[i] )); }
+                // Default initialize inactive range
+                for (i64 i=new_size; i < count; ++i )
+                {   ::new( new_storage + i ) T{}; }
             }
             // Destroy all old range to ensure proper cleanup
             // TODO: Can be made fast for no-destructor friendly types
-            i64 old_size = data.size_;
             for (i64 i=0; i < old_size; ++i )
-            {
-                std::destroy_at( &this->data[i] );
-            }
-            allocator->deallocate( (void*)(old_storage) );
-            data = nullptr;
+            {   std::destroy_at( old_storage + i ); }
+            old_allocator->deallocate( raw_pointer(old_storage) );
         }
         // Fallthrough and assign new storage even if data is nullptr (first allocation)
         if (new_storage)
         {
-            data.data = new_storage;
-            data.size_ = count;
-            size_ = count;
-            head_size = std::min( head_size, count );
+            self.data.data = new_storage;
+            self.data.size_ = count;
+            self.size_ = count;
+            self.head_size = std::min( head_size, count );
         }
         else
         { return false; }
-        // ERROR_GUARD( size_ > 100'000'000'000 || size_ < 0, "Bogus data" );
-        // ERROR_GUARD( head_size > 100'000'000'000 || head_size < 0, "Bogus data" );
-        // ERROR_GUARD( head > 100'000'000'000 || head < 0, "Bogus data" );
+        ERROR_GUARD( in_range( self.size_, 0, 100'00'000'000 ), "bogus size" );
+        ERROR_GUARD( in_range( self.head_size, 0, 100'00'000'000 ), "bogus size" );
         return true;
     }
 

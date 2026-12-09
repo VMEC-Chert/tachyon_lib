@@ -2323,6 +2323,10 @@ namespace tyon
 #endif
 }
 
+
+    // NOTE: Stupid helper to prevent type deduction
+    template <typename T> struct explicit_t { using type = T; };
+
 }
 
 // -- String Formatters --

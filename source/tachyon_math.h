@@ -1833,23 +1833,20 @@ namespace tyon
         return true;
     }
 
-    // NOTE: Stupid helper to prevent type deduction
-    template <typename T> struct explicit_t { using type = T; };
-
     /** Inclusive */
-    template <typename T1, typename T2 = T1> TYON_CUDA_SHARED constexpr
+    template <typename T1, typename T2> TYON_CUDA_SHARED constexpr
     PROC in_range(
-        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max ) -> T1
     {   return (value >= min && value <= max); }
 
     template <typename T1, typename T2 = T1> TYON_CUDA_SHARED constexpr
     PROC in_range_exclusive(
-        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max ) -> T1
     {   return (value > min && value < max); }
 
     template <typename T1, typename T2 = T1> TYON_CUDA_SHARED
     PROC out_range(
-        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max )
+        T1 value, typename explicit_t<T2>::type min, typename explicit_t<T2>::type max ) -> T1
     {   return (value < min || value > max); }
 
 
