@@ -334,28 +334,28 @@ namespace tyon
         }
 
         // Compound
-        TYON_CUDA_SHARED inline PROC operator+=(const v2_f32 v0, const v2_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator+=(v2_f32& v0, const v2_f32 v1)
         {
-            return v2_f32( v0.x + v1.x, v0.y + v1.y );
+            return v0 = v2_f32( v0.x + v1.x, v0.y + v1.y );
         }
 
-        TYON_CUDA_SHARED inline PROC operator-=(const v2_f32 v0, const v2_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator-=(v2_f32& v0, const v2_f32 v1)
         {
-            return v2_f32( v0.x - v1.x, v0.y - v1.y );
+            return v0 = v2_f32( v0.x - v1.x, v0.y - v1.y );
         }
 
-        TYON_CUDA_SHARED inline PROC operator*=(const v2_f32 v0, const v2_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator*=(v2_f32& v0, const v2_f32 v1)
         {
-            return v2_f32( v0.x * v1.x, v0.y * v1.y );
+            return v0 = v2_f32( v0.x * v1.x, v0.y * v1.y );
         }
 
-        TYON_CUDA_SHARED inline PROC operator/=(const v2_f32 v0, const v2_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator/=(v2_f32& v0, const v2_f32 v1)
         {
-            return v2_f32( v0.x / v1.x, v0.y / v1.y );
+            return v0 = v2_f32( v0.x / v1.x, v0.y / v1.y );
         }
 
         // Inversion
-        TYON_CUDA_SHARED inline PROC operator-(const v2_f32 v)
+        TYON_CUDA_SHARED constexpr PROC operator-(const v2_f32 v)
         {
             return v2_f32( -v.x, -v.y );
         }
@@ -505,24 +505,24 @@ namespace tyon
         }
 
         // Compound
-        TYON_CUDA_SHARED inline PROC operator+=(const v3_f32 v0, const v3_f32 v1)
+        TYON_CUDA_SHARED inline PROC operator+=(v3_f32& v0, const v3_f32 v1)
         {
-            return v3_f32( v0.x + v1.x, v0.y + v1.y, v0.z + v1.z );
+            return v0 = v3_f32( v0.x + v1.x, v0.y + v1.y, v0.z + v1.z );
         }
 
-        TYON_CUDA_SHARED inline PROC operator-=(const v3_f32 v0, const v3_f32 v1)
+        TYON_CUDA_SHARED inline PROC operator-=(v3_f32& v0, const v3_f32 v1)
         {
-            return v3_f32( v0.x - v1.x, v0.y - v1.y, v0.z - v1.z );
+            return v0 = v3_f32( v0.x - v1.x, v0.y - v1.y, v0.z - v1.z );
         }
 
-        TYON_CUDA_SHARED inline PROC operator*=(const v3_f32 v0, const v3_f32 v1)
+        TYON_CUDA_SHARED inline PROC operator*=(v3_f32& v0, const v3_f32 v1)
         {
-            return v3_f32( v0.x * v1.x, v0.y * v1.y, v0.z * v1.z );
+            return v0 = v3_f32( v0.x * v1.x, v0.y * v1.y, v0.z * v1.z );
         }
 
-        TYON_CUDA_SHARED inline PROC operator/=(const v3_f32 v0, const v3_f32 v1)
+        TYON_CUDA_SHARED inline PROC operator/=(v3_f32& v0, const v3_f32 v1)
         {
-            return v3_f32( v0.x / v1.x, v0.y / v1.y, v0.z / v1.z );
+            return v0 = v3_f32( v0.x / v1.x, v0.y / v1.y, v0.z / v1.z );
         }
 
         // Inversion
@@ -630,68 +630,68 @@ namespace tyon
 
         // Operators
         // Addition
-        TYON_CUDA_SHARED inline PROC operator+(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator+(const v4_f32 v0, const v4_f32 v1)
         {
             return v4_f32( v0.x + v1.x, v0.y + v1.y, v0.z + v1.z, v0.w + v1.w );
         }
 
         // Subtraction
-        TYON_CUDA_SHARED inline PROC operator-(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator-(const v4_f32 v0, const v4_f32 v1)
         {
             return v4_f32( v0.x - v1.x, v0.y - v1.y, v0.z - v1.z, v0.w - v1.w );
         }
 
         // Multiplication
-        TYON_CUDA_SHARED inline PROC operator*(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator*(const v4_f32 v0, const v4_f32 v1)
         {
             return v4_f32( v0.x * v1.x, v0.y * v1.y, v0.z * v1.z, v0.w * v1.w );
         }
 
-        TYON_CUDA_SHARED inline PROC operator*(const v4_f32 v, const f32 s)
+        TYON_CUDA_SHARED constexpr PROC operator*(const v4_f32 v, const f32 s)
         {
             return v4_f32( v.x * s, v.y * s, v.z * s, v.w * s );
         }
 
-        TYON_CUDA_SHARED inline PROC operator*(const f32 s, const v4_f32 v)
+        TYON_CUDA_SHARED constexpr PROC operator*(const f32 s, const v4_f32 v)
         {
             return v4_f32( v.x * s, v.y * s, v.z * s, v.w * s );
         }
 
         // Division
-        TYON_CUDA_SHARED inline PROC operator/(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator/(const v4_f32 v0, const v4_f32 v1)
         {
             return v4_f32( v0.x / v1.x, v0.y / v1.y, v0.z / v1.z, v0.w / v1.w );
         }
 
-        TYON_CUDA_SHARED inline PROC operator/(const v4_f32 v, const f32 s)
+        TYON_CUDA_SHARED constexpr PROC operator/(const v4_f32 v, const f32 s)
         {
             return v4_f32( v.x / s, v.y / s, v.z / s, v.w / s );
         }
 
-        TYON_CUDA_SHARED inline PROC operator/(const f32 s, const v4_f32 v)
+        TYON_CUDA_SHARED constexpr PROC operator/(const f32 s, const v4_f32 v)
         {
             return v4_f32( s / v.x, s / v.y, s / v.z, s / v.w );
         }
 
         // Compound
-        TYON_CUDA_SHARED inline PROC operator+=(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator+=(v4_f32& v0, const v4_f32 v1)
         {
-            return v4_f32( v0.x + v1.x, v0.y + v1.y, v0.z + v1.z, v0.w + v1.w );
+            return v0 = v4_f32( v0.x + v1.x, v0.y + v1.y, v0.z + v1.z, v0.w + v1.w );
         }
 
-        TYON_CUDA_SHARED inline PROC operator-=(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator-=(v4_f32& v0, const v4_f32 v1)
         {
-            return v4_f32( v0.x - v1.x, v0.y - v1.y, v0.z - v1.z, v0.w - v1.w );
+            return v0 = v4_f32( v0.x - v1.x, v0.y - v1.y, v0.z - v1.z, v0.w - v1.w );
         }
 
-        TYON_CUDA_SHARED inline PROC operator*=(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator*=(v4_f32& v0, const v4_f32 v1)
         {
-            return v4_f32( v0.x * v1.x, v0.y * v1.y, v0.z * v1.z, v0.w * v1.w );
+            return v0 = v4_f32( v0.x * v1.x, v0.y * v1.y, v0.z * v1.z, v0.w * v1.w );
         }
 
-        TYON_CUDA_SHARED inline PROC operator/=(const v4_f32 v0, const v4_f32 v1)
+        TYON_CUDA_SHARED constexpr PROC operator/=(v4_f32& v0, const v4_f32 v1)
         {
-            return v4_f32( v0.x / v1.x, v0.y / v1.y, v0.z / v1.z, v0.w / v1.w );
+            return v0 = v4_f32( v0.x / v1.x, v0.y / v1.y, v0.z / v1.z, v0.w / v1.w );
         }
 
         // Inversion
