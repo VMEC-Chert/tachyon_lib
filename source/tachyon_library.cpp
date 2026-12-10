@@ -1212,8 +1212,9 @@ namespace tyon
 
     PROC dynamic_primitive::clean_old() -> void
     {
+        // NOTE: I tried to destroy the string here but I think this causes double destruction
         if (type == e_primitive::string_)
-        {   string_.~fstring();
+        {   string_ = "";
         }
         memory_zero_raw( &this->_buffer, 32);
     }
