@@ -352,46 +352,39 @@ struct array
         T* new_storage = new_allocator->allocate_raw( count * sizeof(T), alignof(T) );
         T* old_storage = self.data;
         i64 old_size = data.size_;
-        i64 new_size = std::min( size(), count );
-        // Modify internal state
-        data.allocator_set( new_allocator );
-        if (count < 0) {return false; }
+        i64 copy_size = std::min( size(), count );
+
+        bool bad_allocation = (new_storage == nullptr && count != 0) || count < 0;
+        if (bad_allocation)
+        {   return false; }
+        self.data.allocator_set( new_allocator );
 
         // TODO: Does this really make sense to placement new the full range?
         // This could just be the active range
-        if (old_storage && old_allocator)
+        if (new_storage)
         {
-            if (new_storage)
-            {
-                self.data = nullptr;
-                // Copy over active range
-                for (i64 i=0; i < new_size; ++i )
-                {   ::new( new_storage + i ) T( std::move( old_storage[i] )); }
-                // Default initialize inactive range
-                for (i64 i=new_size; i < count; ++i )
-                {   ::new( new_storage + i ) T{}; }
-                self.data.data = new_storage;
-                self.data.size_ = count;
-                self.size_ = count;
-                self.head_size = std::min( head_size, count );
-            }
-            // Destroy all old range to ensure proper cleanup
-            // TODO: Can be made fast for no-destructor friendly types
-            for (i64 i=0; i < old_size; ++i )
-            {   std::destroy_at( old_storage + i ); }
-            old_allocator->deallocate( raw_pointer(old_storage) );
-        }
-        else if (new_storage)
-        {
-            new(new_storage) T[count] {};
+            self.data = nullptr;
+            // Copy over active range, skipped on 0 size()
+            for (i64 i=0; i < copy_size; ++i )
+            {   ::new( new_storage + i ) T( std::move( old_storage[i] )); }
+            /** Default initialize inactive range, collapses on doing the entire
+                range if there are no active entries from old_storage */
+            i64 range_start = (old_storage ? copy_size : 0);
+            for (i64 i=range_start; i < count; ++i )
+            {   ::new( new_storage + i ) T{}; }
             self.data.data = new_storage;
             self.data.size_ = count;
             self.size_ = count;
             self.head_size = std::min( head_size, count );
+            if (old_storage && old_allocator)
+            {
+                // Destroy all old range to ensure proper cleanup
+                // TODO: Can be made fast for no-destructor friendly types
+                for (i64 i=0; i < old_size; ++i )
+                {   std::destroy_at( old_storage + i ); }
+                old_allocator->deallocate( raw_pointer(old_storage) );
+            }
         }
-        bool bad_allocation (new_storage == nullptr && count != 0);
-        if (bad_allocation)
-        {   return false; }
         ERROR_GUARD( in_range( self.size_, 0, 100'00'000'000 ), "bogus size" );
         ERROR_GUARD( in_range( self.head_size, 0, 100'00'000'000 ), "bogus size" );
         return true;
@@ -655,6 +648,9 @@ struct array
     {
         for (i64 i=0; i < size_; ++i )
         {   std::destroy_at( (data + i).get() ); }
+        if (data.allocator_)
+        {   data.allocator_->deallocate( data ); }
+        data.size_ = 0;
         data = nullptr;
         size_ = 0;
         head_size = 0;
