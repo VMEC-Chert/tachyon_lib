@@ -548,7 +548,6 @@ struct array
     {
         // Default init old
         cleanup();
-        head_size = 0;
     }
 
     void
@@ -946,7 +945,7 @@ struct linked_list
 
     PROC insert_after( t_node* target_node, T value ) -> t_node*
     {
-        ERROR_GUARD( (target_node >= nodes.address(0)) && (target_node <= nodes.address( nodes.size_ )),
+        ERROR_GUARD( (target_node >= nodes.address(0)) && (target_node <= nodes.data + nodes.size_ ),
                      "A node from outside this container has been used as an argument" );
         t_node* new_node = allocate_node();
         if (target_node->next >= 0)
@@ -969,7 +968,7 @@ struct linked_list
 
     PROC insert_before( t_node* target_node, T value ) -> t_node*
     {
-        ERROR_GUARD( (target_node >= nodes.address(0)) && (target_node <= nodes.address( nodes.size_ )),
+        ERROR_GUARD( (target_node >= nodes.address(0)) && (target_node <= nodes.data + nodes.size_ ),
                      "A node from outside this container has been used as an argument" );
         t_node* new_node = allocate_node();
 
