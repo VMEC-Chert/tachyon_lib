@@ -175,7 +175,6 @@ struct logger
         // Temporary. Needs to be removed when we have a proper global allocator
         std::mutex taint_allocator_lock;
         logger default_logger;
-        logger switch_logger;
         raw_pointer null_read;
         raw_pointer null_write;
         array<cmdline_argument> cmdline_arguments;

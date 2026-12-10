@@ -23,7 +23,6 @@ namespace tyon
 
     library_context* g_library = nullptr;
     logger* g_logger = nullptr;
-    logger* g_switch_logger = nullptr;
     asset g_asset_stub = {};
     asset_machine* g_asset = nullptr;
 
@@ -745,15 +744,36 @@ namespace tyon
     ) -> void
     {
         PROFILE_SCOPE_FUNCTION();
+        thread_local bool thread_recursion_guard = false;
+        /* Skip logging if recursing
+
+           TODO: In future we can catch this by using an simple primitive queue
+           container with no dependencies */
+        if (thread_recursion_guard)
+        {   fmt::print(
+                "[{}](logger recursion) {} Location: {} @ {}:{}",
+                category,
+                message,
+                call_point.function_signature,
+                call_point.filename,
+                call_point.line_n
+            );
+            return;
+        }
+
+        thread_recursion_guard = true;
         std::scoped_lock _lock( write_lock );
-        // Prevent deadlocking from recursive calls
-        std::swap( g_logger, g_switch_logger );
+        /* Prevent deadlocking from recursive calls
+
+           NOTE: I tried to use a "switch_logger" context but this is a
+           fundamentally broken way to do this because it still recurses.
+           NOTE: Instead we use a thread_local to detect recursion */
 
         log_entry& entry = entries.push_tail( {} );
         i64 entry_index = (entries.size() - 1);
         entry.type = type;
         entry.category = category;
-        entry.message = message,
+        entry.message = message;
         entry.timestamp = time_now_utc();
         // TODO: Add call point
         // entry.call_point = call_point
@@ -849,7 +869,7 @@ namespace tyon
                 catch (...) { ++file_write_error_count; }
             }
         }
-        std::swap( g_logger, g_switch_logger );
+        thread_recursion_guard = false;
     }
 
     void
@@ -876,7 +896,6 @@ namespace tyon
         g_allocator_lock = &arg->global_allocator_lock;
         // g_taint_allocator_lock = &arg->taint_allocator_lock;
         g_logger = &arg->default_logger;
-        g_switch_logger = &arg->switch_logger;
 
         // Canonicalize and log filename so its static and never changes with working directory
         // NOTE: Throws error when file doesn't exist yet so we use directories instead
