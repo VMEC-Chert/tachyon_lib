@@ -332,6 +332,90 @@ struct array
         }
     }
 
+    /** Move Constructor */
+    MOVE_CONSTRUCTOR array( t_self&& arg )
+    {
+        this->data.data = arg.data.data;
+        this->data.size_ = arg.data.size_;
+        this->data.allocator_ = arg.data.allocator_;
+        this->size_ = arg.size_;
+        this->head_size = arg.head_size;
+        this->autofree = arg.autofree;
+
+        arg.data.data = nullptr;
+        arg.data.size_ = 0;
+        arg.data.allocator_ = nullptr;
+        arg.size_ = 0;
+        arg.head_size = 0;
+        arg.autofree = false;
+    }
+
+    /** Deep copy constructor: allocates its own buffer and copies elements
+        over. Shared ownership is never established this way. */
+    COPY_CONSTRUCTOR array( const t_self& arg )
+    {
+        this->change_allocation( arg.size_ );
+        this->head_size = std::min( arg.head_size, arg.size_ );
+        for (i64 i=0; i < this->head_size; ++i )
+        {   data[i] = arg.data[i];
+        }
+    }
+
+    /** Move Assignment */
+    PROC operator= ( t_self&& arg ) -> t_self&
+    {
+        bool is_self_assignment = (this == &arg);
+
+        /** Leave a self-assignment untouched. */
+        if (is_self_assignment)
+        {   return *this; }
+
+        this->cleanup();
+
+        this->data.data = arg.data.data;
+        this->data.size_ = arg.data.size_;
+        this->data.allocator_ = arg.data.allocator_;
+        this->size_ = arg.size_;
+        this->head_size = arg.head_size;
+        this->autofree = arg.autofree;
+
+        arg.data.data = nullptr;
+        arg.data.size_ = 0;
+        arg.data.allocator_ = nullptr;
+        arg.size_ = 0;
+        arg.head_size = 0;
+        arg.autofree = false;
+
+        return *this;
+    }
+
+    /** Free swap via ADL: O(1) exchange of the backing buffer and its
+        bookkeeping. Neither side allocates or destroys elements. */
+    friend
+    PROC swap( t_self& lhs, t_self& rhs ) -> void
+    {
+        auto tmp_data = lhs.data.data;
+        auto tmp_pointer_size = lhs.data.size_;
+        auto tmp_allocator = lhs.data.allocator_;
+        auto tmp_size = lhs.size_;
+        auto tmp_head_size = lhs.head_size;
+        auto tmp_autofree = lhs.autofree;
+
+        lhs.data.data = rhs.data.data;
+        lhs.data.size_ = rhs.data.size_;
+        lhs.data.allocator_ = rhs.data.allocator_;
+        lhs.size_ = rhs.size_;
+        lhs.head_size = rhs.head_size;
+        lhs.autofree = rhs.autofree;
+
+        rhs.data.data = tmp_data;
+        rhs.data.size_ = tmp_pointer_size;
+        rhs.data.allocator_ = tmp_allocator;
+        rhs.size_ = tmp_size;
+        rhs.head_size = tmp_head_size;
+        rhs.autofree = tmp_autofree;
+    }
+
     constexpr
     PROC change_allocation( i_memory_allocator* allocator, isize count ) -> bool
     {
@@ -361,7 +445,7 @@ struct array
 
         // TODO: Does this really make sense to placement new the full range?
         // This could just be the active range
-        if (new_storage)
+        if (new_storage || count == 0)
         {
             self.data = nullptr;
             // Copy over active range, skipped on 0 size()
@@ -646,10 +730,14 @@ struct array
     void
     cleanup()
     {
-        for (i64 i=0; i < size_; ++i )
-        {   std::destroy_at( (data + i).get() ); }
-        if (data.allocator_)
-        {   data.allocator_->deallocate( data ); }
+        bool owns_buffer = this->autofree;
+        if (owns_buffer)
+        {
+            for (i64 i=0; i < size_; ++i )
+            {   std::destroy_at( (data + i).get() ); }
+            if (data && data.allocator_)
+            {   data.allocator_->deallocate( data ); }
+        }
         data.size_ = 0;
         data = nullptr;
         size_ = 0;
@@ -658,7 +746,7 @@ struct array
 
     DESTRUCTOR ~array()
     {
-        if (this->autofree) { this->cleanup(); }
+        this->cleanup();
     }
 
     struct stl_iterator
