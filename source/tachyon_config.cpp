@@ -7,10 +7,12 @@ PROC config_file_load_strings( fstring config_filename ) -> array<config_pair>
 {
     push_allocator _allocator_1 { g_thread->scratch };
     file config_file = file_load_binary( config_filename );
+    if (config_file.memory.data == nullptr || config_file.memory.size == 0)
+    { return {}; }
 
     // Search through newlines
     array<config_pair> config_options;
-    config_options.change_allocation( 100 );
+    config_options.change_allocation( g_allocator, 100 );
     array<i32> i_newlines;
     raw_pointer data = config_file.memory.data;
 
@@ -85,7 +87,10 @@ PROC config_file_load_strings( fstring config_filename ) -> array<config_pair>
         x_string.push_back( x_char );
     }
     // Restore parent allocator
-    return config_options;
+    array<config_pair> result;
+    result.data.allocator_set( g_allocator );
+    result = config_options;
+    return result;
 }
 
 }
