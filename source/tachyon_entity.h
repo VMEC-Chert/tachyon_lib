@@ -125,10 +125,11 @@ namespace tyon
         themselves.
     */
     template <typename T>
-    PROC entity_allocate( entity_list<T>* context ) -> T*
+    PROC entity_allocate( entity_list<T>* context, fstring name = "unnamed" ) -> T*
     {
         T* result = &context->entities.push_tail({});
         result->id = uuid_generate();
+        entity_register_name( result->id, name );
         return result;
     }
 
