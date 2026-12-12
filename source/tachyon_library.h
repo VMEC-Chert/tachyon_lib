@@ -1556,8 +1556,8 @@ namespace tyon
         }
     };
 
-#define DEFER( name, ... ) defer _deferred = [&] { __VA_ARGS__ };
-#define DEFER_NAMED( name, ... ) defer name = [&] { __VA_ARGS__ };
+#define TYON_DEFER( name, ... ) defer _deferred = [&] { __VA_ARGS__ };
+#define TYON_DEFER_NAMED( name, ... ) defer name = [&] { __VA_ARGS__ };
 
     /** -- Type Support Library --
      *
