@@ -1308,5 +1308,8 @@ struct n_tree
     }
 };
 
+template <typename t_key, typename t_value>
+PROC std_unordered_map_key_exists( const std::unordered_map<t_key, t_value>& context, t_key key ) -> fresult
+{   return context.find( key ) != context.end(); }
 
 }

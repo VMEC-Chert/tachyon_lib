@@ -30,6 +30,13 @@ namespace tyon
     inline
     PROC entity_register_name( uid id, fstring name ) -> fresult
     {
+        /** NOTE: This is a bug now but it doesn't have to be. Entity lookups by
+         * name are quite rare and pretty slow, so having aliases of the name is
+         * quite fine, so that can be supported later */
+        if (std_unordered_map_key_exists( g_entity->names, id ))
+        {   TYON_ERRORF( "Entity name {} is already registered with id {}.", name, id );
+            return false;
+        }
         g_entity->names[ id.uuid ] = name;
         return true;
     }
@@ -125,11 +132,14 @@ namespace tyon
         themselves.
     */
     template <typename T>
-    PROC entity_allocate( entity_list<T>* context, fstring name = "unnamed" ) -> T*
+    PROC entity_allocate( entity_list<T>* context, fstring name = "" ) -> T*
     {
         T* result = &context->entities.push_tail({});
         result->id = uuid_generate();
-        entity_register_name( result->id, name );
+        // NOTE: Don't give entities empty default names as it prevents deferred
+        // naming which is an inconvenient user experience
+        if (name.empty() == false)
+        {   entity_register_name( result->id, name ); }
         return result;
     }
 
