@@ -271,7 +271,8 @@ PROC image_packed_from_simd( image<t_pixel> arg ) -> image<t_pixel>
     i64 width_bytes = width * sizeof(t_pixel);
     i64 height = arg.size.y;
 
-    result.data = memory_allocate<t_pixel>( arg.size_pixels() );
+    // Massively faster to do raw allocation for zeroed data
+    result.data = memory_allocate_raw( arg.size_pixels() * sizeof(t_pixel));
     result.size = arg.size;
 
     raw_pointer read_start = arg.data;
