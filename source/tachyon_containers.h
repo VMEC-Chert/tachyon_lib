@@ -365,28 +365,8 @@ struct array
     /** Move Assignment */
     PROC operator= ( t_self&& arg ) -> t_self&
     {
-        bool is_self_assignment = (this == &arg);
-
-        /** Leave a self-assignment untouched. */
-        if (is_self_assignment)
-        {   return *this; }
-
-        this->cleanup();
-
-        this->data.data = arg.data.data;
-        this->data.size_ = arg.data.size_;
-        this->data.allocator_ = arg.data.allocator_;
-        this->size_ = arg.size_;
-        this->head_size = arg.head_size;
-        this->autofree = arg.autofree;
-
-        arg.data.data = nullptr;
-        arg.data.size_ = 0;
-        arg.data.allocator_ = nullptr;
-        arg.size_ = 0;
-        arg.head_size = 0;
-        arg.autofree = false;
-
+        auto& rhs = arg;
+        swap( *this, rhs );
         return *this;
     }
 
