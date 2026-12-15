@@ -264,7 +264,7 @@ namespace tyon
             i64 i_dependency_count = subsystem_dependencies.size();
             for (i64 i_dep = 0; i_dep < i_dependency_count; ++i_dep)
             {
-                auto& dependency_uid = subsystem_dependencies[i_dep].untyped();
+                uid dependency_uid = subsystem_dependencies[i_dep].untyped();
                 fstring_view dependency_name_view = entity_lookup_name( dependency_uid );
                 i64 i_dependency = -1;
                 i64 i_candidate_limit = i_system_limit;

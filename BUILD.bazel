@@ -85,12 +85,21 @@ cc_shared_library(
     # user_link_flags=["-Wl,--export-dynamic"]
 )
 
+cc_library(
+    name = "tachyon_library_test_headers",
+    hdrs = [
+        "source/tests/ai_generated/entity_subsystem_order.cpp",
+        "source/tests/ai_generated/grok_containers_1.cpp",
+    ],
+    includes = ["source/tests"],
+)
+
 cc_test(
     name = "tachyon_library_test",
     srcs = [
         "source/tests/unity_catch2_core.cpp",
     ],
-    deps = ["//:tachyon_library", '@catch2//:catch2_main'],
+    deps = [ "//:tachyon_library", ':tachyon_library_test_headers', '@catch2//:catch2_main'],
     cxxopts = tachyon_library_base_cxxopts + [
     ]
 )

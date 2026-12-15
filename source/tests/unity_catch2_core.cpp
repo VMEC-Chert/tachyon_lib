@@ -17,12 +17,6 @@
 #include "../include_tachyon_lib_core.h"
 // #include "../build_control/tachyon_lib_unity_core.cpp"
 
-/** Optional tests */
-#if TYON_REFLECTION_BAZEL_BUILD
-#else
-#include "ai_generated/grok_containers_1.cpp"
-#endif
-
 static tyon::library_context _library = {};
 
 void test_init()
@@ -55,6 +49,10 @@ CATCH_REGISTER_LISTENER( catch2_main_hook );
 
 /* SECTION: Test Definitions */
 using namespace tyon;
+
+/** Optional tests */
+#include "ai_generated/entity_subsystem_order.cpp"
+// #include "ai_generated/grok_containers_1.cpp"
 
 TEST_CASE( "Memory Alignment Helpers", "memory" )
 {
