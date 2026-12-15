@@ -180,7 +180,8 @@ namespace tyon
     }
 
     /* DRAFT: Kahn's algorithm over g_entity->subsystems.
-     * Reference: https://en.wikipedia.org/wiki/Topological_sorting#Kahn's_algorithm
+     * Reference: Kahn's algorithm (topological sorting):
+     * https://en.wikipedia.org/wiki/Topological_sorting
      * Each subsystem can initialize once every subsystem it depends on has
      * initialized. A node with indegree zero has no remaining uninitialized
      * dependencies, so it can initialize next. Each round of zero-indegree
@@ -195,14 +196,22 @@ namespace tyon
      */
     enum class e_entity_subsystem_error_kind : i32
     {
-        unknown_subsystem = 0,
+        /* No error. Healthy node default. */
+        none = 0,
+        /* Wildcard / match-any sentinel. Not a real error. */
+        any = 1,
+        /* A dependency name resolved to no node. The typo case. */
+        unknown_subsystem,
+        /* A node lists itself as its own dependency. */
         self_dependency,
+        /* The dependency graph is cyclic: no initialization order
+         * exists. Kahn's peel stalls with nodes left waiting. */
         cycle,
     };
 
     struct entity_subsystem_error
     {
-        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::cycle;
+        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::none;
         i64 i_subsystem = -1;
         i64 i_dependency = -1;
     };
@@ -210,7 +219,7 @@ namespace tyon
     struct entity_subsystem_node
     {
         fstring name;
-        e_entity_subsystem_error_kind error_kind = e_entity_subsystem_error_kind::cycle;
+        e_entity_subsystem_error_kind error_kind = e_entity_subsystem_error_kind::none;
         array<entity_subsystem_error> errors;
         array<i64> dependents;
         i64 indegree = 0;
@@ -238,12 +247,15 @@ namespace tyon
         const i64 i_system_count = g_entity->subsystems.size();
         if (i_system_count <= 0) { return validation_result; }
 
+        auto& nodes = validation_result.nodes;
         i64 i_system_limit = i_system_count;
         for (i64 i = 0; i < i_system_limit; ++i)
-        {   fstring_view system_name_view = entity_lookup_name( g_entity->subsystems[i].id.untyped() );
+        {
+            auto& subsystem = g_entity->subsystems[i];
+            fstring_view system_name_view = entity_lookup_name( subsystem.id.untyped() );
             entity_subsystem_node node;
             node.name = fstring(system_name_view);
-            validation_result.nodes.push_tail( node );
+            nodes.push_tail( node );
         }
 
         for (i64 i = 0; i < i_system_limit; ++i)
@@ -252,41 +264,51 @@ namespace tyon
             i64 i_dependency_count = subsystem_dependencies.size();
             for (i64 i_dep = 0; i_dep < i_dependency_count; ++i_dep)
             {
-                fstring_view dependency_name_view = entity_lookup_name( subsystem_dependencies[i_dep].untyped() );
+                auto& dependency_uid = subsystem_dependencies[i_dep].untyped();
+                fstring_view dependency_name_view = entity_lookup_name( dependency_uid );
                 i64 i_dependency = -1;
-                for (i64 i_candidate = 0; i_candidate < i_system_limit; ++i_candidate)
-                {   bool name_match = (validation_result.nodes[i_candidate].name == dependency_name_view);
-                    if (name_match) { i_dependency = i_candidate; break; } }
+                i64 i_candidate_limit = i_system_limit;
+                for (i64 i_candidate = 0; i_candidate < i_candidate_limit; ++i_candidate)
+                {
+                    bool name_match = (nodes[i_candidate].name == dependency_name_view);
+                    if (name_match) { i_dependency = i_candidate; break; }
+                }
                 bool dependency_unknown = (i_dependency < 0);
                 if (dependency_unknown)
-                {   entity_subsystem_error validation_error;
+                {
+                    entity_subsystem_error validation_error;
                     validation_error.kind = e_entity_subsystem_error_kind::unknown_subsystem;
                     validation_error.i_subsystem = i;
-                    validation_result.nodes[i].errors.push_tail( validation_error );
-                    validation_result.validation_errors.push_tail( validation_error );
+                    nodes[i].errors.push_tail( validation_error );
+                    auto& errors = validation_result.validation_errors;
+                    errors.push_tail( validation_error );
                     validation_result.is_valid = false;
                     continue;
                 }
                 bool dependency_self = (i_dependency == i);
                 if (dependency_self)
-                {   entity_subsystem_error validation_error;
+                {
+                    entity_subsystem_error validation_error;
                     validation_error.kind = e_entity_subsystem_error_kind::self_dependency;
                     validation_error.i_subsystem = i;
                     validation_error.i_dependency = i_dependency;
-                    validation_result.nodes[i].errors.push_tail( validation_error );
-                    validation_result.validation_errors.push_tail( validation_error );
+                    nodes[i].errors.push_tail( validation_error );
+                    auto& errors = validation_result.validation_errors;
+                    errors.push_tail( validation_error );
                     validation_result.is_valid = false;
                     continue;
                 }
-                validation_result.nodes[i_dependency].dependents.push_tail( i );
-                validation_result.nodes[i].indegree = validation_result.nodes[i].indegree + 1;
+                nodes[i_dependency].dependents.push_tail( i );
+                nodes[i].indegree = nodes[i].indegree + 1;
             }
         }
 
         array<i64> current_layer;
         for (i64 i = 0; i < i_system_limit; ++i)
-        {   bool indegree_zero = (validation_result.nodes[i].indegree == 0);
-            if (indegree_zero) { current_layer.push_tail( i ); } }
+        {
+            bool indegree_zero = (nodes[i].indegree == 0);
+            if (indegree_zero) { current_layer.push_tail( i ); }
+        }
         while (true)
         {
             bool layer_empty = (current_layer.size() == 0);
@@ -295,38 +317,52 @@ namespace tyon
             entity_subsystem_layer initialization_layer;
             i64 i_layer_limit = current_layer.size();
             for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
-            {   initialization_layer.i_subsystems.push_tail( current_layer[i_layer] );
-                initialization_layer.subsystem_names.push_tail( validation_result.nodes[current_layer[i_layer]].name );
-                validation_result.initialization_order.push_tail( validation_result.nodes[current_layer[i_layer]].name );
+            {
+                i64 i_system = current_layer[i_layer];
+                fstring subsystem_name = nodes[i_system].name;
+                initialization_layer.i_subsystems.push_tail( i_system );
+                auto& subsystem_names = initialization_layer.subsystem_names;
+                subsystem_names.push_tail( subsystem_name );
+                auto& initialization_order = validation_result.initialization_order;
+                initialization_order.push_tail( subsystem_name );
             }
-            validation_result.initialization_layers.push_tail( initialization_layer );
+            auto& initialization_layers = validation_result.initialization_layers;
+            initialization_layers.push_tail( initialization_layer );
 
             array<i64> next_layer;
             for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
             {
                 i64 i_system = current_layer[i_layer];
-                i64 i_dependent_limit = validation_result.nodes[i_system].dependents.size();
+                auto& system_dependents = nodes[i_system].dependents;
+                i64 i_dependent_limit = system_dependents.size();
                 for (i64 i_dependent = 0; i_dependent < i_dependent_limit; ++i_dependent)
                 {
-                    i64 i_next_system = validation_result.nodes[i_system].dependents[i_dependent];
-                    validation_result.nodes[i_next_system].indegree = validation_result.nodes[i_next_system].indegree - 1;
-                    bool next_initialized = (validation_result.nodes[i_next_system].indegree == 0);
-                    if (next_initialized) { next_layer.push_tail( i_next_system ); }
+                    i64 i_next_system = system_dependents[i_dependent];
+                    auto& next_node = nodes[i_next_system];
+                    next_node.indegree = next_node.indegree - 1;
+                    bool next_initialized = (next_node.indegree == 0);
+                    if (next_initialized)
+                    {   next_layer.push_tail( i_next_system ); }
                 }
             }
             current_layer = next_layer;
         }
-        bool order_incomplete = (validation_result.initialization_order.size() != i_system_count);
+        auto& initialization_order = validation_result.initialization_order;
+        bool order_incomplete = (initialization_order.size() != i_system_count);
         if (order_incomplete)
-        {   entity_subsystem_error validation_error;
+        {
+            entity_subsystem_error validation_error;
             validation_error.kind = e_entity_subsystem_error_kind::cycle;
-            /* cycle has no single node; attach to every uninitialized node */
+            /* cycle has no single node; attach to each uninitialized node */
             for (i64 i = 0; i < i_system_limit; ++i)
-            {   bool uninitialized = (validation_result.nodes[i].indegree > 0);
+            {
+                bool uninitialized = (nodes[i].indegree > 0);
                 if (uninitialized)
-                {   validation_error.i_subsystem = i;
-                    validation_result.nodes[i].errors.push_tail( validation_error );
-                    validation_result.validation_errors.push_tail( validation_error );
+                {
+                    validation_error.i_subsystem = i;
+                    nodes[i].errors.push_tail( validation_error );
+                    auto& errors = validation_result.validation_errors;
+                    errors.push_tail( validation_error );
                 }
             }
             validation_result.is_valid = false;
