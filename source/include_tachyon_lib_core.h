@@ -80,6 +80,7 @@
 
 /* NOTE: DO NOT TOUCH the order on these includes, their order is baked by
    dependency resolution order. */
+#include "tachyon_compiler_reflection.h"
 #include "tachyon_code_helpers.h"
 #include "tachyon_reflection.h"
 

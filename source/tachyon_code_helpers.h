@@ -14,6 +14,10 @@
 // Markup / Sanity Functions
 
 
+/* Compiler reflection (macros only) is FIRST so the CUDA/trap macros
+ * below can use REFLECTION_COMPILER_*. Do not move this include. */
+#include "tachyon_compiler_reflection.h"
+
 /** Trailing-return syntax helper PROC name( ...args ) -> return_type */
 #define PROC auto
 /** Non-Trailing return syntax helper */
