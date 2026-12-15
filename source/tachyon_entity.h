@@ -172,6 +172,7 @@ namespace tyon
         {   if (arg == x_pair.second)
             {   exists = true;
                 result = x_pair.first;
+                break;
             }
         }
         return result;
