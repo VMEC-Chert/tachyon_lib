@@ -195,26 +195,37 @@ namespace tyon
      */
     enum class e_entity_subsystem_error_kind : i32
     {
-        e_unknown_subsystem = 0,
-        e_self_dependency,
-        e_cycle,
+        unknown_subsystem = 0,
+        self_dependency,
+        cycle,
     };
 
     struct entity_subsystem_error
     {
-        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::e_cycle;
-        i64 subsystem_index = -1;
-        i64 dependency_index = -1;
+        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::cycle;
+        i64 i_subsystem = -1;
+        i64 i_dependency = -1;
+    };
+
+    struct entity_subsystem_node
+    {
+        fstring name;
+        e_entity_subsystem_error_kind error_kind = e_entity_subsystem_error_kind::cycle;
+        array<entity_subsystem_error> errors;
+        array<i64> dependents;
+        i64 indegree = 0;
     };
 
     struct entity_subsystem_layer
     {
+        array<i64> i_subsystems;
         array<fstring> subsystem_names;
     };
 
     struct entity_subsystem_validation
     {
         bool is_valid = true;
+        array<entity_subsystem_node> nodes;
         array<entity_subsystem_error> validation_errors;
         array<fstring> initialization_order;
         array<entity_subsystem_layer> initialization_layers;
@@ -227,68 +238,66 @@ namespace tyon
         const i64 i_system_count = g_entity->subsystems.size();
         if (i_system_count <= 0) { return validation_result; }
 
-        array<fstring> system_names;
         i64 i_system_limit = i_system_count;
         for (i64 i = 0; i < i_system_limit; ++i)
         {   fstring_view system_name_view = entity_lookup_name( g_entity->subsystems[i].id.untyped() );
-            system_names.push_tail( fstring(system_name_view) );
+            entity_subsystem_node node;
+            node.name = fstring(system_name_view);
+            validation_result.nodes.push_tail( node );
         }
 
-        array<i64> indegrees;
-        array<array<i64>> dependents;
-        for (i64 i = 0; i < i_system_limit; ++i)
-        {   indegrees.push_tail( i64(0) );
-            dependents.push_tail( array<i64>{} );
-        }
         for (i64 i = 0; i < i_system_limit; ++i)
         {
             auto& subsystem_dependencies = g_entity->subsystems[i].dependencies;
             i64 i_dependency_count = subsystem_dependencies.size();
-            for (i64 i_dependency = 0; i_dependency < i_dependency_count; ++i_dependency)
+            for (i64 i_dep = 0; i_dep < i_dependency_count; ++i_dep)
             {
-                fstring_view dependency_name_view = entity_lookup_name( subsystem_dependencies[i_dependency].untyped() );
-                i64 i_dependency_index = -1;
+                fstring_view dependency_name_view = entity_lookup_name( subsystem_dependencies[i_dep].untyped() );
+                i64 i_dependency = -1;
                 for (i64 i_candidate = 0; i_candidate < i_system_limit; ++i_candidate)
-                {   bool name_presumption = (system_names[i_candidate] == dependency_name_view);
-                    if (name_presumption) { i_dependency_index = i_candidate; break; } }
-                bool unknown_presumption = (i_dependency_index < 0);
-                if (unknown_presumption)
+                {   bool name_match = (validation_result.nodes[i_candidate].name == dependency_name_view);
+                    if (name_match) { i_dependency = i_candidate; break; } }
+                bool dependency_unknown = (i_dependency < 0);
+                if (dependency_unknown)
                 {   entity_subsystem_error validation_error;
-                    validation_error.kind = e_entity_subsystem_error_kind::e_unknown_subsystem;
-                    validation_error.subsystem_index = i;
+                    validation_error.kind = e_entity_subsystem_error_kind::unknown_subsystem;
+                    validation_error.i_subsystem = i;
+                    validation_result.nodes[i].errors.push_tail( validation_error );
                     validation_result.validation_errors.push_tail( validation_error );
                     validation_result.is_valid = false;
                     continue;
                 }
-                bool self_presumption = (i_dependency_index == i);
-                if (self_presumption)
+                bool dependency_self = (i_dependency == i);
+                if (dependency_self)
                 {   entity_subsystem_error validation_error;
-                    validation_error.kind = e_entity_subsystem_error_kind::e_self_dependency;
-                    validation_error.subsystem_index = i;
-                    validation_error.dependency_index = i_dependency_index;
+                    validation_error.kind = e_entity_subsystem_error_kind::self_dependency;
+                    validation_error.i_subsystem = i;
+                    validation_error.i_dependency = i_dependency;
+                    validation_result.nodes[i].errors.push_tail( validation_error );
                     validation_result.validation_errors.push_tail( validation_error );
                     validation_result.is_valid = false;
                     continue;
                 }
-                dependents[i_dependency_index].push_tail( i );
-                indegrees[i] = indegrees[i] + 1;
+                validation_result.nodes[i_dependency].dependents.push_tail( i );
+                validation_result.nodes[i].indegree = validation_result.nodes[i].indegree + 1;
             }
         }
 
         array<i64> current_layer;
         for (i64 i = 0; i < i_system_limit; ++i)
-        {   bool at_zero_presumption = (indegrees[i] == 0);
-            if (at_zero_presumption) { current_layer.push_tail( i ); } }
+        {   bool indegree_zero = (validation_result.nodes[i].indegree == 0);
+            if (indegree_zero) { current_layer.push_tail( i ); } }
         while (true)
         {
-            bool layer_empty_presumption = (current_layer.size() == 0);
-            if (layer_empty_presumption) { break; }
+            bool layer_empty = (current_layer.size() == 0);
+            if (layer_empty) { break; }
 
             entity_subsystem_layer initialization_layer;
             i64 i_layer_limit = current_layer.size();
             for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
-            {   initialization_layer.subsystem_names.push_tail( system_names[current_layer[i_layer]] );
-                validation_result.initialization_order.push_tail( system_names[current_layer[i_layer]] );
+            {   initialization_layer.i_subsystems.push_tail( current_layer[i_layer] );
+                initialization_layer.subsystem_names.push_tail( validation_result.nodes[current_layer[i_layer]].name );
+                validation_result.initialization_order.push_tail( validation_result.nodes[current_layer[i_layer]].name );
             }
             validation_result.initialization_layers.push_tail( initialization_layer );
 
@@ -296,22 +305,30 @@ namespace tyon
             for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
             {
                 i64 i_system = current_layer[i_layer];
-                i64 i_dependent_limit = dependents[i_system].size();
+                i64 i_dependent_limit = validation_result.nodes[i_system].dependents.size();
                 for (i64 i_dependent = 0; i_dependent < i_dependent_limit; ++i_dependent)
                 {
-                    i64 i_next_system = dependents[i_system][i_dependent];
-                    indegrees[i_next_system] = indegrees[i_next_system] - 1;
-                    bool initialized_presumption = (indegrees[i_next_system] == 0);
-                    if (initialized_presumption) { next_layer.push_tail( i_next_system ); }
+                    i64 i_next_system = validation_result.nodes[i_system].dependents[i_dependent];
+                    validation_result.nodes[i_next_system].indegree = validation_result.nodes[i_next_system].indegree - 1;
+                    bool next_initialized = (validation_result.nodes[i_next_system].indegree == 0);
+                    if (next_initialized) { next_layer.push_tail( i_next_system ); }
                 }
             }
             current_layer = next_layer;
         }
-        bool ordering_presumption = (validation_result.initialization_order.size() != i_system_count);
-        if (ordering_presumption)
+        bool order_incomplete = (validation_result.initialization_order.size() != i_system_count);
+        if (order_incomplete)
         {   entity_subsystem_error validation_error;
-            validation_error.kind = e_entity_subsystem_error_kind::e_cycle;
-            validation_result.validation_errors.push_tail( validation_error );
+            validation_error.kind = e_entity_subsystem_error_kind::cycle;
+            /* cycle has no single node; attach to every uninitialized node */
+            for (i64 i = 0; i < i_system_limit; ++i)
+            {   bool uninitialized = (validation_result.nodes[i].indegree > 0);
+                if (uninitialized)
+                {   validation_error.i_subsystem = i;
+                    validation_result.nodes[i].errors.push_tail( validation_error );
+                    validation_result.validation_errors.push_tail( validation_error );
+                }
+            }
             validation_result.is_valid = false;
         }
         return validation_result;
