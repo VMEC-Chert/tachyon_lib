@@ -175,6 +175,116 @@ namespace tyon
                 break;
             }
         }
+        (void)exists;
+        return result;
+    }
+
+    /* DRAFT: Kahn's algorithm over g_entity->subsystems.
+     * Names are resolved to indices once during graph construction; the
+     * walk itself is pure indices. Layers: each zero-indegree peel batch is
+     * one initialization layer; initialization_order is the flattened order.
+     * Edge direction: dependency -> subsystem.
+     */
+    enum class entity_subsystem_error_kind : i32
+    {
+        unknown_subsystem = 0,
+        self_dependency,
+        cycle,
+    };
+
+    struct entity_subsystem_error
+    {
+        entity_subsystem_error_kind kind = entity_subsystem_error_kind::cycle;
+        i64 subsystem_index = -1;
+        i64 dependency_index = -1;
+    };
+
+    struct entity_subsystem_validation
+    {
+        bool is_valid = true;
+        array<entity_subsystem_error> validation_errors;
+        array<fstring> initialization_order;
+        array<array<fstring>> initialization_layers;
+    };
+
+    inline
+    PROC entity_validate_subsystems() -> entity_subsystem_validation
+    {
+        entity_subsystem_validation result;
+        const i64 n = g_entity->subsystems.size();
+        if (n <= 0) { return result; }
+
+        array<fstring> names;
+        for (i64 i = 0; i < n; ++i)
+        {   fstring_view view = entity_lookup_name( g_entity->subsystems[i].id.untyped() );
+            names.push_tail( fstring(view) );
+        }
+
+        array<i64> indegree;
+        array<array<i64>> dependents;
+        for (i64 i = 0; i < n; ++i)
+        {   indegree.push_tail( i64(0) );
+            dependents.push_tail( array<i64>{} );
+        }
+        for (i64 i = 0; i < n; ++i)
+        {
+            auto& deps = g_entity->subsystems[i].dependencies;
+            for (i64 d = 0; d < deps.size(); ++d)
+            {
+                fstring_view dep_name = entity_lookup_name( deps[d].untyped() );
+                i64 dep_index = -1;
+                for (i64 j = 0; j < n; ++j)
+                {   if (names[j] == dep_name) { dep_index = j; break; } }
+                if (dep_index < 0)
+                {   entity_subsystem_error err;
+                    err.kind = entity_subsystem_error_kind::unknown_subsystem;
+                    err.subsystem_index = i;
+                    result.validation_errors.push_tail( err );
+                    result.is_valid = false;
+                    continue;
+                }
+                if (dep_index == i)
+                {   entity_subsystem_error err;
+                    err.kind = entity_subsystem_error_kind::self_dependency;
+                    err.subsystem_index = i; err.dependency_index = dep_index;
+                    result.validation_errors.push_tail( err );
+                    result.is_valid = false;
+                    continue;
+                }
+                dependents[dep_index].push_tail( i );
+                indegree[i] = indegree[i] + 1;
+            }
+        }
+
+        array<i64> layer;
+        for (i64 i = 0; i < n; ++i)
+        {   if (indegree[i] == 0) { layer.push_tail( i ); } }
+        while (layer.size() > 0)
+        {
+            array<fstring> flat;
+            for (i64 k = 0; k < layer.size(); ++k)
+            {   flat.push_tail( names[layer[k]] );
+                result.initialization_order.push_tail( names[layer[k]] );
+            }
+            result.initialization_layers.push_tail( flat );
+
+            array<i64> next;
+            for (i64 k = 0; k < layer.size(); ++k)
+            {   i64 i = layer[k];
+                for (i64 w = 0; w < dependents[i].size(); ++w)
+                {   i64 dep = dependents[i][w];
+                    indegree[dep] = indegree[dep] - 1;
+                    if (indegree[dep] == 0) { next.push_tail( dep ); }
+                }
+            }
+            layer = next;
+        }
+        if (result.initialization_order.size() != n)
+        {   entity_subsystem_error err;
+            err.kind = entity_subsystem_error_kind::cycle;
+            result.validation_errors.push_tail( err );
+            result.is_valid = false;
+        }
         return result;
     }
 
