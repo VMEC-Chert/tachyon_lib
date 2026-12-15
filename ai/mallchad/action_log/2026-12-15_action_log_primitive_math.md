@@ -1,6 +1,6 @@
 # Compilation log: primitive math consolidation
 
-Date: 2026-12-15
+Date: 2026-12-15 21:29 UTC
 Working dir: vmec/external/tachyon_library/source
 
 ## Command pattern (per probe)
@@ -26,7 +26,7 @@ Result: exit 0, no diagnostics.
 
 ## Reflection split: compiler macros (<tachyon_compiler_reflection.h>) / fat cmdlet values (<tachyon_reflection.h>)
 
-Date: 2026-12-15
+Date: 2026-12-15 22:31 UTC
 Goal: split the overloaded `tachyon_reflection.h` into a macros-only header
 included before `tachyon_code_helpers.h`, so code helpers (CUDA/trap macros)
 can use `REFLECTION_COMPILER_*` and the fat constexpr values select via
@@ -61,7 +61,45 @@ Notes:
 
 ---
 
+## Trigonometry -> primitive math: sinus/cosinus/tangent/arcsin/arccos/arctan/arctan2
+
+Date: 2026-12-15 22:40 UTC
+Goal: move the trig wrappers (`f32`/`f64`) into `tachyon_primitive_math.h` —
+they only need `<cmath>`, same rule as `square_root`/`power`. `sinus`/
+`cosinus` were living in `tachyon_math.h:13-24` + `tachyon_math.cpp`; the
+other 10 were already declared in primitive math but defined out-of-line
+in `tachyon_math.cpp`.
+
+Files changed (commit `f485ac1` tree, uncommitted at time of log):
+
+* `source/tachyon_primitive_math.h`: all 14 trig functions (`sinus`/
+  `cosinus`/`tangent`/`arcsin`/`arccos`/`arctan`/`arctan2`, each `f32`+`f64`)
+  now `TYON_CUDA_SHARED inline` definitions over `std::*f` — same pattern
+  as the `square_root`/`power`/`exponential` block above (no TU needed).
+* `source/tachyon_math.h`: `sinus`/`cosinus` declarations removed (file
+  already `#include`s primitive math; callers unaffected).
+* `source/tachyon_math.cpp`: 14 out-of-line bodies removed, replaced with a
+  one-line pointer comment. Matrix/rotation bodies still call
+  `sinus`/`cosinus`, now resolved via the primitive header.
+
+Probes (out-of-repo, `/tmp/opencode/`; `-fsyntax-only`, no linking):
+
+```sh
+g++ -std=c++20 -fsyntax-only -I. /tmp/opencode/trig_check2.cpp
+g++ -std=c++20 -fsyntax-only -I. /tmp/opencode/final_check.cpp
+g++ -std=c++20 -fsyntax-only -I. /tmp/opencode/t2check.cpp
+g++ -std=c++20 -fsyntax-only -I. /tmp/opencode/reflection_split_check.cpp
+```
+
+`trig_check2.cpp` exercises all 14 overloads against `tachyon_primitive_math.h` alone.
+
+Results: trig=0, final=0, t2=0, refl=0 (no errors; pre-existing `Winvalid-constexpr`
+warnings when including fat `tachyon_math.h` — not caused by this move).
+
+---
+
 ## Date index
 
-* `2026-12-15` — primitive math consolidation probes; reflection split entry (same file).
-* `2026-12-15` — reflection split follow-up: fat header now selects via `REFLECTION_*` macros (forceable for compiler quirks).
+* `2026-12-15 21:29 UTC` — primitive math consolidation probes; reflection split entry (same file).
+* `2026-12-15 22:31 UTC` — reflection split follow-up: fat header now selects via `REFLECTION_*` macros (forceable for compiler quirks).
+* `2026-12-15 22:40 UTC` — trig move: all 14 trig wrappers into primitive math (inline).

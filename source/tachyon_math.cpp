@@ -1094,90 +1094,9 @@ namespace tyon
  
 
 
-        // Trigonometry
-        TYON_CUDA_SHARED
-        PROC sinus(const f32 a) -> f32
-        {
-            return std::sinf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC sinus(const f64 a) -> f64
-        {
-            return std::sin(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC cosinus(const f32 a) -> f32
-        {
-            return std::cosf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC cosinus(const f64 a) -> f64
-        {
-            return std::cos(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC tangent(const f32 a) -> f32
-        {
-            return std::tanf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC tangent(const f64 a) -> f64
-        {
-            return std::tan(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arcsin(const f32 a) -> f32
-        {
-            return std::asinf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arcsin(const f64 a) -> f64
-        {
-            return std::asin(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arccos(const f32 a) -> f32
-        {
-            return std::acosf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arccos(const f64 a) -> f64
-        {
-            return std::acos(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arctan(const f32 a) -> f32
-        {
-            return atanf(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arctan(const f64 a) -> f64
-        {
-            return atan(a);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arctan2(const f32 x, const f32 y) -> f32
-        {
-            return std::atan2f(x,y);
-        }
-
-        TYON_CUDA_SHARED
-        PROC arctan2(const f64 x, const f64 y) -> f64
-        {
-            return std::atan2(x,y);
-        }
+        // Trigonometry definitions moved to tachyon_primitive_math.h
+        // (inline, same as square_root/power). tachyon_math.cpp keeps
+        // only matrix/geometry bodies that need library context.
 
 
 

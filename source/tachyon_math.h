@@ -11,17 +11,6 @@ namespace tyon
     /** Types & Templates */
 
         // Trigonometry
-        TYON_CUDA_SHARED
-        PROC sinus(const f32 a) -> f32;
-
-        TYON_CUDA_SHARED
-        PROC sinus(const f64 a) -> f64;
-
-        TYON_CUDA_SHARED
-        PROC cosinus(const f32 a) -> f32;
-
-        TYON_CUDA_SHARED
-        PROC cosinus(const f64 a) -> f64;
 
         TYON_CUDA_SHARED
     constexpr
