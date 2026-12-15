@@ -19,37 +19,8 @@
 
 namespace tyon
 {
-    struct entity_context
-    {
-        std::unordered_map<uid, fstring> names;
-    };
-    // NOTE: Don't need it to be manually initialized currently, it doesn't have
-    // a special dependency because its a fundamental subsystem
-    extern entity_context* g_entity;
-
-    inline
-    PROC entity_register_name( uid id, fstring name ) -> fresult
-    {
-        /** NOTE: This is a bug now but it doesn't have to be. Entity lookups by
-         * name are quite rare and pretty slow, so having aliases of the name is
-         * quite fine, so that can be supported later */
-        if (std_unordered_map_key_exists( g_entity->names, id ))
-        {   TYON_ERRORF( "Entity name {} is already registered with id {}.", name, id );
-            return false;
-        }
-        g_entity->names[ id.uuid ] = name;
-        return true;
-    }
-
-    inline
-    PROC entity_lookup_name( uid arg ) -> fstring_view
-    {
-        fstring_view result;
-        // Sanitize the key
-        bool exists = g_entity->names.find( arg ) != g_entity->names.end();
-        if (exists) { result = g_entity->names[ arg ]; }
-        return result;
-    }
+    FORWARD inline PROC entity_lookup_name( uid arg ) -> fstring_view;
+    FORWARD inline PROC entity_lookup_id_by_name( fstring arg ) -> uid;
 
     template <typename t_entity>
     struct entity_uid
@@ -89,6 +60,31 @@ namespace tyon
         }
     };
 
+    struct entity_subsystem
+    {
+        using t_self = entity_subsystem;
+        entity_uid<t_self> id;
+        array< entity_uid<t_self> > dependencies;
+    };
+
+
+    struct entity_context
+    {
+        std::unordered_map<uid, fstring> names;
+        array< entity_subsystem > subsystems;
+    };
+    // NOTE: Don't need it to be manually initialized currently, it doesn't have
+    // a special dependency because its a fundamental subsystem
+    extern entity_context* g_entity;
+
+    struct entity_register_args
+    {
+        fstring name;
+        raw_pointer context;
+        array<fstring> dependencies;
+    };
+
+
     /** SECTION: Attempt 2
 
         NOTE: I really didn't like the last system, it was really cumbersome to
@@ -124,6 +120,62 @@ namespace tyon
         using t_uid = entity_uid<T>;
         array<T> entities;
     };
+/* -- SECTION: Functions -- */
+
+    template <typename T>
+    PROC entity_register_subsystem( entity_register_args args ) -> void
+    {
+        array<entity_uid<entity_subsystem>> dependencies;
+        dependencies.change_allocation( args.dependencies.size() );
+        for (const auto& x_dependency : args.dependencies)
+        {
+            uid x_id = entity_lookup_id_by_name( x_dependency );
+            dependencies.push_tail( x_id );
+        }
+        entity_subsystem subsystem {
+            .id = uid{ uuid_generate() },
+            .dependencies = dependencies
+        };
+        g_entity->subsystems.push_tail( subsystem );
+    }
+
+    inline
+    PROC entity_register_name( uid id, fstring name ) -> fresult
+    {
+        /** NOTE: This is a bug now but it doesn't have to be. Entity lookups by
+         * name are quite rare and pretty slow, so having aliases of the name is
+         * quite fine, so that can be supported later */
+        if (std_unordered_map_key_exists( g_entity->names, id ))
+        {   TYON_ERRORF( "Entity name {} is already registered with id {}.", name, id );
+            return false;
+        }
+        g_entity->names[ id.uuid ] = name;
+        return true;
+    }
+
+    inline
+    PROC entity_lookup_name( uid arg ) -> fstring_view
+    {
+        fstring_view result;
+        // Sanitize the key
+        bool exists = g_entity->names.find( arg ) != g_entity->names.end();
+        if (exists) { result = g_entity->names[ arg ]; }
+        return result;
+    }
+
+    inline
+    PROC entity_lookup_id_by_name( fstring arg ) -> uid
+    {
+        uid result;
+        bool exists = false;
+        for (auto x_pair : g_entity->names)
+        {   if (arg == x_pair.second)
+            {   exists = true;
+                result = x_pair.first;
+            }
+        }
+        return result;
+    }
 
     /** NOTE: I wanted create the uuid on init but honestly it creates
         incoherent and sloppy logic if we do. All uids should just always be
