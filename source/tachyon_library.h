@@ -1,8 +1,6 @@
 
 #pragma once
 
-#define PROC auto
-
 /** TODO: I want a error-condition creating function. Something like this
     bool invalid = invalid_flag(condition == bad_value);
 
@@ -32,6 +30,8 @@
 // #include <cstring>
 // #include <thread>
 // #include <mutex>
+
+#include "tachyon_primitive_math.h"
 
 #define TYON_SHARED_LIBRARY 0
 
@@ -74,22 +74,6 @@
     #define TYON_BREAK() raise(TYON_SIGTRAP);
     #define TYON_PREFETCH_CACHELINE( address ) ERROR_PREFETCH_NOT_DEFINED
 #endif // compiler
-
-/** NOTE: Constexpr is helpful for marking code as CUDA compatible.
-
-    It also solves issues with templates and One Definition Rule ODR. It's fine
-    to have constexpr on a function that is never constexpr. */
-#if REFLECTION_COMPILER_CUDA
-    #define TYON_CUDA_DEVICE __device__
-    #define TYON_CUDA_HOST  __host__
-    #define TYON_CUDA_SHARED  __device__ __host__
-    #define TYON_CUDA_KERNEL __global__
-#else
-    #define TYON_CUDA_DEVICE
-    #define TYON_CUDA_HOST
-    #define TYON_CUDA_SHARED
-    #define TYON_CUDA_KERNEL
-#endif
 
 #ifdef TRACY_ENABLE
 #define PROFILE_SCOPE( name )                                       \
@@ -1829,26 +1813,17 @@ namespace tyon
 
     // -- Substantial Types --
 
-    struct vec2_i64
-    {
-        i64 x;
-        i64 y;
-
-        constexpr CONSTRUCTOR vec2_i64() : x(0), y(0) { }
-        // CONSTRUCTOR vec2_i64( vec2 rhs ) : x(rhs.x), y(rhs.y) { }
-        constexpr CONSTRUCTOR vec2_i64( i64 arg ) : x(arg), y(arg) {}
-        constexpr CONSTRUCTOR vec2_i64( i64 _x, i64 _y ) : x(_x), y(_y) {}
-    };
+    using vec2_i64 = v2_i64;
 
     struct rectangle_copy_args
     {
         void* source;
         void* dest;
-        vec2_i64 copy_size;
-        vec2_i64 source_pos;
-        vec2_i64 dest_pos;
-        vec2_i64 source_size;
-        vec2_i64 dest_size;
+        v2_i64 copy_size;
+        v2_i64 source_pos;
+        v2_i64 dest_pos;
+        v2_i64 source_size;
+        v2_i64 dest_size;
     };
 
     enum class color_format : u32
@@ -1872,7 +1847,7 @@ namespace tyon
     struct image
     {
         t_pixel* data = nullptr;
-        vec2_i64 size = 0;
+        v2_i64 size = 0;
         e_color_format format = color_format::rgba8;
         /** Override if this is a view of an unusual image*/
         i64 stride_bytes_ = 0;
@@ -2323,17 +2298,13 @@ namespace tyon
 #endif
 }
 
-
-    // NOTE: Stupid helper to prevent type deduction
-    template <typename T> struct explicit_t { using type = T; };
-
 }
 
 // -- String Formatters --
 template <>
-struct fmt::formatter< tyon::vec2_i64 > : formatter<string_view>
+struct fmt::formatter< tyon::v2_i64 > : formatter<string_view>
 {
-    auto format( tyon::vec2_i64 arg, format_context& context ) const -> format_context::iterator
+    auto format( tyon::v2_i64 arg, format_context& context ) const -> format_context::iterator
     {
         string_view data = fmt::format( "[{} {}]", arg.x, arg.y );
         return formatter<string_view>::format( data, context );

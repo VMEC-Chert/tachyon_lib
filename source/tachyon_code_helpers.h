@@ -13,8 +13,33 @@
 
 // Markup / Sanity Functions
 
-// States a forward declaration
+
+/** Trailing-return syntax helper PROC name( ...args ) -> return_type */
+#define PROC auto
+/** Non-Trailing return syntax helper */
 #define FUNCTION
+
+/** NOTE: Constexpr is helpful for marking code as CUDA compatible.
+
+    It also solves issues with templates and One Definition Rule ODR. It's fine
+    to have constexpr on a function that is never constexpr.
+
+    NOTE: These live in code_helpers.h (not tachyon_library.h) so the
+    primitive headers (tachyon_primitive_math.h etc.) can use them without
+    dragging in the rest of the library. */
+#if REFLECTION_COMPILER_CUDA
+    #define TYON_CUDA_DEVICE __device__
+    #define TYON_CUDA_HOST  __host__
+    #define TYON_CUDA_SHARED  __device__ __host__
+    #define TYON_CUDA_KERNEL __global__
+#else
+    #define TYON_CUDA_DEVICE
+    #define TYON_CUDA_HOST
+    #define TYON_CUDA_SHARED
+    #define TYON_CUDA_KERNEL
+#endif
+
+// States a forward declaration
 #define FORWARD
 #define FORWARD_FUNCTION
 #define FORWARD_CLASS class
@@ -156,6 +181,21 @@ struct version
 #endif
 #endif // TYON_HELPER_STANDALONE
 
+/* Primitive assertion macros for pre-init code, where ERROR_GUARD
+ * (tachyon_library.h, needs logging) is unavailable. GOOD = must hold,
+ * BAD = must not hold. TYON_BREAK() is defined above under
+ * TYON_HELPER_STANDALONE; per-compiler debug traps are the reflection
+ * macros' home, so this file just forwards to TYON_BREAK() when
+ * available and installs a trapping fallback otherwise (standalone
+ * probe TUs that don't define TYON_HELPER_STANDALONE). */
+#ifndef TYON_BREAK
+    #define TYON_BREAK() __builtin_trap();
+#endif
+#ifndef TYON_PRIMITIVE_POSIT_GOOD
+#define TYON_PRIMITIVE_POSIT_GOOD( condition, message ) if (!(condition)) { TYON_BREAK(); }
+#define TYON_PRIMITIVE_POSIT_BAD( condition, message )  if ((condition))  { TYON_BREAK(); }
+#endif
+
 #if defined(__cpp_consteval) && __cpp_consteval >= 201811L
     #define TYON_COMPILED_PROC consteval
 #elif (__cplusplus >= 201103L) // >= C++ 11
@@ -172,6 +212,11 @@ struct version
 // Macro Concatonation, very helpful for identifier building
 #define TYON_CONCAT_IMPL( x, y ) x##y
 #define TYON_CONCAT( x, y ) TYON_CONCAT_IMPL( x, y )
+
+/** Stupid helper to prevent type deduction. Was defined in tachyon_library.h
+ *  after namespace tyon closed (global scope) -- moved here with the CUDA
+ *  macros so primitive dependencies stay in code_helpers.h only. */
+template <typename T> struct explicit_t { using type = T; };
 
 
 }
