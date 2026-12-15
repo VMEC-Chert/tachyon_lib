@@ -180,23 +180,36 @@ namespace tyon
     }
 
     /* DRAFT: Kahn's algorithm over g_entity->subsystems.
+     * Reference: https://en.wikipedia.org/wiki/Topological_sorting#Kahn's_algorithm
+     * Each subsystem can initialize once every subsystem it depends on has
+     * initialized. A node with indegree zero has no remaining uninitialized
+     * dependencies, so it can initialize next. Each round of zero-indegree
+     * nodes forms one initialization layer; flattening those layers yields
+     * a valid initialization order. Nodes left uninitialized imply a cycle.
+     *
+     * indegree[i]: how many dependencies subsystem i still waits on.
+     * dependents[i]: subsystems waiting on i (reverse dependency edges).
+     *
      * Names are resolved to indices once during graph construction; the
-     * walk itself is pure indices. Layers: each zero-indegree peel batch is
-     * one initialization layer; initialization_order is the flattened order.
-     * Edge direction: dependency -> subsystem.
+     * walk itself is pure indices. Edge direction: dependency -> subsystem.
      */
-    enum class entity_subsystem_error_kind : i32
+    enum class e_entity_subsystem_error_kind : i32
     {
-        unknown_subsystem = 0,
-        self_dependency,
-        cycle,
+        e_unknown_subsystem = 0,
+        e_self_dependency,
+        e_cycle,
     };
 
     struct entity_subsystem_error
     {
-        entity_subsystem_error_kind kind = entity_subsystem_error_kind::cycle;
+        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::e_cycle;
         i64 subsystem_index = -1;
         i64 dependency_index = -1;
+    };
+
+    struct entity_subsystem_layer
+    {
+        array<fstring> subsystem_names;
     };
 
     struct entity_subsystem_validation
@@ -204,88 +217,104 @@ namespace tyon
         bool is_valid = true;
         array<entity_subsystem_error> validation_errors;
         array<fstring> initialization_order;
-        array<array<fstring>> initialization_layers;
+        array<entity_subsystem_layer> initialization_layers;
     };
 
     inline
     PROC entity_validate_subsystems() -> entity_subsystem_validation
     {
-        entity_subsystem_validation result;
-        const i64 n = g_entity->subsystems.size();
-        if (n <= 0) { return result; }
+        entity_subsystem_validation validation_result;
+        const i64 i_system_count = g_entity->subsystems.size();
+        if (i_system_count <= 0) { return validation_result; }
 
-        array<fstring> names;
-        for (i64 i = 0; i < n; ++i)
-        {   fstring_view view = entity_lookup_name( g_entity->subsystems[i].id.untyped() );
-            names.push_tail( fstring(view) );
+        array<fstring> system_names;
+        i64 i_system_limit = i_system_count;
+        for (i64 i = 0; i < i_system_limit; ++i)
+        {   fstring_view system_name_view = entity_lookup_name( g_entity->subsystems[i].id.untyped() );
+            system_names.push_tail( fstring(system_name_view) );
         }
 
-        array<i64> indegree;
+        array<i64> indegrees;
         array<array<i64>> dependents;
-        for (i64 i = 0; i < n; ++i)
-        {   indegree.push_tail( i64(0) );
+        for (i64 i = 0; i < i_system_limit; ++i)
+        {   indegrees.push_tail( i64(0) );
             dependents.push_tail( array<i64>{} );
         }
-        for (i64 i = 0; i < n; ++i)
+        for (i64 i = 0; i < i_system_limit; ++i)
         {
-            auto& deps = g_entity->subsystems[i].dependencies;
-            for (i64 d = 0; d < deps.size(); ++d)
+            auto& subsystem_dependencies = g_entity->subsystems[i].dependencies;
+            i64 i_dependency_count = subsystem_dependencies.size();
+            for (i64 i_dependency = 0; i_dependency < i_dependency_count; ++i_dependency)
             {
-                fstring_view dep_name = entity_lookup_name( deps[d].untyped() );
-                i64 dep_index = -1;
-                for (i64 j = 0; j < n; ++j)
-                {   if (names[j] == dep_name) { dep_index = j; break; } }
-                if (dep_index < 0)
-                {   entity_subsystem_error err;
-                    err.kind = entity_subsystem_error_kind::unknown_subsystem;
-                    err.subsystem_index = i;
-                    result.validation_errors.push_tail( err );
-                    result.is_valid = false;
+                fstring_view dependency_name_view = entity_lookup_name( subsystem_dependencies[i_dependency].untyped() );
+                i64 i_dependency_index = -1;
+                for (i64 i_candidate = 0; i_candidate < i_system_limit; ++i_candidate)
+                {   bool name_presumption = (system_names[i_candidate] == dependency_name_view);
+                    if (name_presumption) { i_dependency_index = i_candidate; break; } }
+                bool unknown_presumption = (i_dependency_index < 0);
+                if (unknown_presumption)
+                {   entity_subsystem_error validation_error;
+                    validation_error.kind = e_entity_subsystem_error_kind::e_unknown_subsystem;
+                    validation_error.subsystem_index = i;
+                    validation_result.validation_errors.push_tail( validation_error );
+                    validation_result.is_valid = false;
                     continue;
                 }
-                if (dep_index == i)
-                {   entity_subsystem_error err;
-                    err.kind = entity_subsystem_error_kind::self_dependency;
-                    err.subsystem_index = i; err.dependency_index = dep_index;
-                    result.validation_errors.push_tail( err );
-                    result.is_valid = false;
+                bool self_presumption = (i_dependency_index == i);
+                if (self_presumption)
+                {   entity_subsystem_error validation_error;
+                    validation_error.kind = e_entity_subsystem_error_kind::e_self_dependency;
+                    validation_error.subsystem_index = i;
+                    validation_error.dependency_index = i_dependency_index;
+                    validation_result.validation_errors.push_tail( validation_error );
+                    validation_result.is_valid = false;
                     continue;
                 }
-                dependents[dep_index].push_tail( i );
-                indegree[i] = indegree[i] + 1;
+                dependents[i_dependency_index].push_tail( i );
+                indegrees[i] = indegrees[i] + 1;
             }
         }
 
-        array<i64> layer;
-        for (i64 i = 0; i < n; ++i)
-        {   if (indegree[i] == 0) { layer.push_tail( i ); } }
-        while (layer.size() > 0)
+        array<i64> current_layer;
+        for (i64 i = 0; i < i_system_limit; ++i)
+        {   bool at_zero_presumption = (indegrees[i] == 0);
+            if (at_zero_presumption) { current_layer.push_tail( i ); } }
+        while (true)
         {
-            array<fstring> flat;
-            for (i64 k = 0; k < layer.size(); ++k)
-            {   flat.push_tail( names[layer[k]] );
-                result.initialization_order.push_tail( names[layer[k]] );
-            }
-            result.initialization_layers.push_tail( flat );
+            bool layer_empty_presumption = (current_layer.size() == 0);
+            if (layer_empty_presumption) { break; }
 
-            array<i64> next;
-            for (i64 k = 0; k < layer.size(); ++k)
-            {   i64 i = layer[k];
-                for (i64 w = 0; w < dependents[i].size(); ++w)
-                {   i64 dep = dependents[i][w];
-                    indegree[dep] = indegree[dep] - 1;
-                    if (indegree[dep] == 0) { next.push_tail( dep ); }
+            entity_subsystem_layer initialization_layer;
+            i64 i_layer_limit = current_layer.size();
+            for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
+            {   initialization_layer.subsystem_names.push_tail( system_names[current_layer[i_layer]] );
+                validation_result.initialization_order.push_tail( system_names[current_layer[i_layer]] );
+            }
+            validation_result.initialization_layers.push_tail( initialization_layer );
+
+            array<i64> next_layer;
+            for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
+            {
+                i64 i_system = current_layer[i_layer];
+                i64 i_dependent_limit = dependents[i_system].size();
+                for (i64 i_dependent = 0; i_dependent < i_dependent_limit; ++i_dependent)
+                {
+                    i64 i_next_system = dependents[i_system][i_dependent];
+                    indegrees[i_next_system] = indegrees[i_next_system] - 1;
+                    bool initialized_presumption = (indegrees[i_next_system] == 0);
+                    if (initialized_presumption) { next_layer.push_tail( i_next_system ); }
                 }
             }
-            layer = next;
+            current_layer = next_layer;
         }
-        if (result.initialization_order.size() != n)
-        {   entity_subsystem_error err;
-            err.kind = entity_subsystem_error_kind::cycle;
-            result.validation_errors.push_tail( err );
-            result.is_valid = false;
+        bool ordering_presumption = (validation_result.initialization_order.size() != i_system_count);
+        if (ordering_presumption)
+        {   entity_subsystem_error validation_error;
+            validation_error.kind = e_entity_subsystem_error_kind::e_cycle;
+            validation_result.validation_errors.push_tail( validation_error );
+            validation_result.is_valid = false;
         }
-        return result;
+        return validation_result;
     }
 
     /** NOTE: I wanted create the uuid on init but honestly it creates
