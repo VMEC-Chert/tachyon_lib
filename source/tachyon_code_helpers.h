@@ -11,12 +11,17 @@
    hints, and stub helper macros like stubs.
 */
 
-// Markup / Sanity Functions
+// -- SECTION: Markup / Sanity Functions --
 
 
-/* Compiler reflection (macros only) is FIRST so the CUDA/trap macros
- * below can use REFLECTION_COMPILER_*. Do not move this include. */
+#ifndef TYON_MINI_LIBRARY
+    #define TYON_MINI_LIBRARY 1
+#endif
+// NOTE: If we're using this library in a tiny low dependency configuration, include headers manually
+#if (TYON_MINI_LIBRARY)
+#include <cstdint>
 #include "tachyon_compiler_reflection.h"
+#endif // TYON_MINI_LIBRARY
 
 /** Trailing-return syntax helper PROC name( ...args ) -> return_type */
 #define PROC auto
@@ -185,13 +190,6 @@ struct version
 #endif
 #endif // TYON_HELPER_STANDALONE
 
-/* Primitive assertion macros for pre-init code, where ERROR_GUARD
- * (tachyon_library.h, needs logging) is unavailable. GOOD = must hold,
- * BAD = must not hold. TYON_BREAK() is defined above under
- * TYON_HELPER_STANDALONE; per-compiler debug traps are the reflection
- * macros' home, so this file just forwards to TYON_BREAK() when
- * available and installs a trapping fallback otherwise (standalone
- * probe TUs that don't define TYON_HELPER_STANDALONE). */
 #ifndef TYON_BREAK
     #define TYON_BREAK() __builtin_trap();
 #endif
@@ -224,5 +222,3 @@ template <typename T> struct explicit_t { using type = T; };
 
 
 }
-// -- End of Code Helpers
-// *************************

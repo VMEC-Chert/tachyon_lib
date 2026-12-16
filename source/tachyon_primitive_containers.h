@@ -9,12 +9,14 @@
  * left in the pool - reset() reclaims it).
  */
 
-#include "tachyon_code_helpers.h"
-
-#include "tachyon_primitive_math.h" 
-
-#include <cstddef>
-#include <new>
+// NOTE: If we're using this library in a tiny low dependency configuration, include headers manually
+#if (TYON_MINI_LIBRARY)
+    #include "tachyon_compiler_reflection.h"
+    #include "tachyon_code_helpers.h"
+    #include "tachyon_primitive_math.h"
+    // for placement new
+    #include <new>
+#endif // TYON_MINI_LIBRARY
 
 namespace tyon
 {
