@@ -269,6 +269,13 @@ exists again, so there is no second writer to arbitrate.
 
 ### Design: the static holder
 
+
+> **Update (2026-12-16):** `g_subsystem()` converted to `extern subsystem_context g_subsystem;`
+> declared in `tachyon_entity.h`, defined in `tachyon_entity.cpp` (was Bare function-local static).
+> Owner directed `extern` over first-call construction; dynamic initialization across TUs is
+> unordered, so a static-init-time `g_subsystem_add` may touch it before its constructor runs
+> (`pool.size_reserved` zero-init = 0, not `64 * 1024`).
+
 Add to `tachyon_primitive_subsystems.h` (or a short TU when a home is
 chosen — see Open Questions):
 

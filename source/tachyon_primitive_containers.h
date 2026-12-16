@@ -149,6 +149,7 @@ struct i_allocator
         if (std::is_constant_evaluated() == false)
         {
             TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
+
             i64 size_bytes = (sizeof(T) * count);
             result = allocate_raw( size_bytes, alignof(T) );
             new(result) T[count] {};
@@ -157,6 +158,7 @@ struct i_allocator
         {
             result = new T[count];
         }
+
         return result;
     }
 
@@ -198,6 +200,7 @@ struct pointer
     COPY_CONSTRUCTOR pointer( const std::nullptr_t& _arg ) : data(nullptr), size_(0) {}
 
     PROC operator= ( T* arg ) -> t_self& { data = arg; size_ = 1; return *this; }
+
     PROC operator= ( std::nullptr_t _arg ) -> t_self& { data = nullptr; size_ = 0; return *this; }
 
     TYON_CUDA_SHARED
@@ -250,6 +253,7 @@ struct pointer
 
     PROC get() const -> T* { return data; }
     PROC size() const -> i64 { return size_; }
+
     operator T*() const { return data; }
     explicit operator void*() const { return data; }
 
@@ -270,6 +274,7 @@ struct pointer
     operator std::span<T>()
     {   return std::span<T> { data, size_ }; }
 #endif
+
     PROC allocator() const -> i_allocator*
     {   return allocator_; }
 
@@ -306,11 +311,14 @@ struct primitive_allocator : i_allocator
         TYON_PRIMITIVE_POSIT_BAD( bytes < 0, "byte request is negative" );
         TYON_PRIMITIVE_POSIT_BAD( alignment <= 0, "alignment must be positive" );
         TYON_PRIMITIVE_POSIT_GOOD( i_offset != nullptr, "offset out-param is null" );
+
         if (i_offset != nullptr) { *i_offset = -1; }
         isize advance = size_;
         isize remainder = advance % alignment;
         if (remainder != 0) { advance = advance + (alignment - remainder); }
+
         if (size_reserved - advance < bytes) { return nullptr; }
+
         void* pointer = static_cast<void*>( memory + advance );
         size_ = advance + bytes;
         *i_offset = advance;
@@ -331,6 +339,7 @@ struct primitive_allocator : i_allocator
     PROC allocate_relocate( void* reference, i64 bytes ) -> raw_pointer override
     {
         if (reference == nullptr || bytes <= 0) { return {}; }
+
         raw_pointer result = allocate_raw( bytes, 1 );
         if (result)
         {
@@ -411,6 +420,7 @@ struct primitive_array
         isize tmp_size_reserved = lhs.size_reserved;
         isize tmp_size_ = lhs.size_;
         bool tmp_autofree = lhs.autofree;
+
         lhs.data = rhs.data;
         lhs.size_reserved = rhs.size_reserved;
         lhs.size_ = rhs.size_;
@@ -419,6 +429,7 @@ struct primitive_array
         rhs.size_reserved = tmp_size_reserved;
         rhs.size_ = tmp_size_;
         rhs.autofree = tmp_autofree;
+
         i_allocator* tmp_allocator = lhs.allocator_;
         lhs.allocator_ = rhs.allocator_;
         rhs.allocator_ = tmp_allocator;
@@ -440,15 +451,18 @@ struct primitive_array
             {
                 data[i_element].~T();
             }
+
             if (data != nullptr)
             {
                 isize byte_amount = size_reserved * static_cast<isize>( sizeof( T ) );
                 std::memset( static_cast<void*>( data ), 0,
                     static_cast<usize>( byte_amount ) );
+
                 if (allocator_ != nullptr)
                 {   allocator_->deallocate( static_cast<void*>( data ) ); }
             }
         }
+
         data = nullptr;
         size_reserved = 0;
         size_ = 0;
@@ -457,6 +471,7 @@ struct primitive_array
     PROC change_allocation( i_allocator* allocator, isize count ) -> bool
     {
         TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
+
         i_allocator* producer = allocator_;
         if (count == size_reserved && data != nullptr && allocator == producer)
         {   return true; }
@@ -466,14 +481,17 @@ struct primitive_array
             allocator_ = allocator;
             return true;
         }
+
         constexpr isize isize_max = 0x7fffffffffffffff;
         isize item_size = static_cast<isize>( sizeof( T ) );
         if (item_size > 0 && count > (isize_max / item_size)) { return false; }
         TYON_PRIMITIVE_POSIT_GOOD( allocator != nullptr,
             "change_allocation with no allocator" );
+
         void* pointer = allocator->allocate_raw( count * item_size,
             static_cast<isize>( alignof( T ) ) );
         if (pointer == nullptr) { return false; }
+
         T* fresh_data = static_cast<T*>( pointer );
         isize survive_size = size_;
         if (survive_size > count) { survive_size = count; }
@@ -481,11 +499,13 @@ struct primitive_array
         {
             new( &fresh_data[i_element] ) T( static_cast<T&&>( data[i_element] ) );
         }
+
         cleanup();
         data = fresh_data;
         size_reserved = count;
         size_ = survive_size;
         allocator_ = allocator;
+
         return true;
     }
 
@@ -502,6 +522,7 @@ struct primitive_array
         if (size_after_push > size_reserved) { return false; }
         new( &data[size_] ) T( item );
         size_ = size_after_push;
+
         return true;
     }
 
@@ -511,6 +532,7 @@ struct primitive_array
         if (size_after_push > size_reserved) { return false; }
         new( &data[size_] ) T( static_cast<T&&>( item ) );
         size_ = size_after_push;
+
         return true;
     }
 
@@ -520,6 +542,7 @@ struct primitive_array
     {
         TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
             "index outside primitive_array" );
+
         return data[i_index];
     }
 
@@ -527,6 +550,7 @@ struct primitive_array
     {
         TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
             "index outside primitive_array" );
+
         return data[i_index];
     }
 
@@ -552,6 +576,7 @@ struct primitive_span
     {
         TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
             "index outside primitive_span" );
+
         return data[i_index];
     }
 
@@ -559,6 +584,7 @@ struct primitive_span
     {
         TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
             "index outside primitive_span" );
+
         return data[i_index];
     }
 
@@ -592,6 +618,7 @@ struct primitive_string
          * Same loop as `subsystem_name_match` used to do. */
         i64 i_total = 0;
         while (arg[i_total] != '\0') { i_total = i_total + 1; }
+
         size_ = i_total;
     }
 
@@ -604,6 +631,7 @@ struct primitive_string
     PROC operator[]( isize i_index ) const -> char
     {   TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
             "index outside primitive_string" );
+
         return data[i_index];
     }
 

@@ -485,7 +485,7 @@ namespace tyon
 
     /* The one subsystem table + validator holder.
      *
-     * `g_subsystem()` is a simplified derivative of `entity_context`:
+     * `g_subsystem` is a simplified derivative of `entity_context`:
      * same shape (pool + table + cached validation), pared to what
      * pre-init needs. The pool is a `primitive_allocator`
      * (bump pool implementing the primitive allocator interface;
@@ -520,15 +520,12 @@ namespace tyon
         }
     };
 
-    /* The single static holder. A function-local static: first call
-     * constructs (no init-order fiasco), one object program-wide.
+    /* The single static holder. `extern` (defined in
+     * `tachyon_entity.cpp`): dynamic initialization across TUs is
+     * unordered, so a static-init-time `g_subsystem_add` can touch
+     * this before its constructor runs.
      */
-    inline
-    PROC g_subsystem() -> subsystem_context&
-    {
-        static subsystem_context context;
-        return context;
-    }
+    extern subsystem_context g_subsystem;
 
     /* Self-registration: one row per module, next to its own code.
      * Name + dep names are borrowed (literals or baked storage); the
@@ -542,7 +539,7 @@ namespace tyon
         /* POSIT: null name is a contract violation (hard trap). */
         bool name_empty = (name.empty());
         TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
-        subsystem_context& context = g_subsystem();
+        subsystem_context& context = g_subsystem;
         bool table_full = (context.i_record_size >= 64);
         if (table_full) { return false; }
         subsystem_record record;
@@ -568,7 +565,7 @@ namespace tyon
     inline
     PROC g_subsystem_table() -> primitive_span<subsystem_record>
     {
-        subsystem_context& context = g_subsystem();
+        subsystem_context& context = g_subsystem;
         primitive_span<subsystem_record> table;
         table.data = context.static_records;
         table.size_ = context.i_record_size;
@@ -583,7 +580,7 @@ namespace tyon
     inline
     PROC subsystem_validate() -> const subsystem_validation&
     {
-        subsystem_context& context = g_subsystem();
+        subsystem_context& context = g_subsystem;
         bool stale = (context.validation_runs == 0);
         if (stale)
         {
@@ -676,7 +673,7 @@ namespace tyon
     inline
     PROC g_subsystem_reset() -> void
     {
-        subsystem_context& context = g_subsystem();
+        subsystem_context& context = g_subsystem;
         context.i_record_size = 0;
         context.release_validation();
         context.validation_runs = 0;

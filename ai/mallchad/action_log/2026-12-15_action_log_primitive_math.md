@@ -830,3 +830,7 @@ ownership all ok, fat subsystem test `failures=0`. `bazel` absent.
 * `2026-12-16 17:55 UTC` — erased AI narration comments added during session.
 * `2026-12-16 18:25 UTC` — collapsed primitive change_allocation to one fat-shaped path; deleted dead helpers.
 * `2026-12-16 18:33 UTC` — u128 primitivized; erased low-value session comments.
+* `2026-12-16 18:51 UTC` — whitespace-only spacing pass on `tachyon_primitive_containers.h`: blank lines at phase boundaries inside `allocate`, `swap`, `cleanup`, `change_allocation`, `push_tail`, `operator[]`, `slicing_move`, primitive_string; between ctor/conversion groups in `pointer<T>`; +28 lines.
+* `2026-12-16 18:57 UTC` — `g_subsystem()` function-local static accessor converted to `extern subsystem_context g_subsystem;` (declared `tachyon_entity.h`, defined `tachyon_entity.cpp`).
+  Owner directive; accepts unordered cross-TU dynamic initialization.
+* `2026-12-16 18:58 UTC` — verified: `tachyon_entity.cpp` compiles, fat subsystem test `failures=0` with real definition linked, four primitive probes `all ok`; plan note appended under "Design: the static holder".
