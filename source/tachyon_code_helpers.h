@@ -180,14 +180,6 @@ struct version
     #define TYON_PREFETCH_CACHELINE( address ) ERROR_PREFETCH_NOT_DEFINED
 #endif // compiler
 
-#if REFLECTION_COMPILER_CUDA
-    #define VMEC_CUDA_SHARED __device__ __host__
-    #define VMEC_CUDA_KERNEL __global__
-#else
-    #define VMEC_CUDA_SHARED
-    #define VMEC_CUDA_KERNEL
-#endif
-
 #ifndef TYON_BREAK
     #define TYON_BREAK() __builtin_trap();
 #endif
