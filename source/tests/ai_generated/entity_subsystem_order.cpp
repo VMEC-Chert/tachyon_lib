@@ -22,7 +22,7 @@ TEST_CASE( "entity subsystem dependency ordering" )
     //   assets -> linux, windows, g_library
     //   vulkan -> linux, windows, sdl, containers, g_library
     // windows/sdl/containers unlisted: roots with no deps.
-    g_subsystem_reset();
+    subsystem_reset();
 
     /* Borrowed dep storage: primitive_string literals. Roots use a
      * 1-element dummy array (zero-size arrays are ill-formed). */
@@ -57,19 +57,19 @@ TEST_CASE( "entity subsystem dependency ordering" )
 
     /* Self-registration, one row per module. Root rows pass size 0. */
     bool ok = true;
-    ok = ok && g_subsystem_add( primitive_string("math"), span_of( deps_math, 0 ) );
-    ok = ok && g_subsystem_add( primitive_string("allocators"), span_of( deps_allocators, 1 ) );
-    ok = ok && g_subsystem_add( primitive_string("g_library"), span_of( deps_g_library, 1 ) );
-    ok = ok && g_subsystem_add( primitive_string("g_thread"), span_of( deps_g_thread, 1 ) );
-    ok = ok && g_subsystem_add( primitive_string("g_logger"), span_of( deps_g_logger, 1 ) );
-    ok = ok && g_subsystem_add( primitive_string("entity"), span_of( deps_entity, 2 ) );
-    ok = ok && g_subsystem_add( primitive_string("linux"), span_of( deps_linux, 2 ) );
-    ok = ok && g_subsystem_add( primitive_string("container"), span_of( deps_container, 1 ) );
-    ok = ok && g_subsystem_add( primitive_string("assets"), span_of( deps_assets, 3 ) );
-    ok = ok && g_subsystem_add( primitive_string("vulkan"), span_of( deps_vulkan, 5 ) );
-    ok = ok && g_subsystem_add( primitive_string("windows"), span_of( deps_windows, 0 ) );
-    ok = ok && g_subsystem_add( primitive_string("sdl"), span_of( deps_sdl, 0 ) );
-    ok = ok && g_subsystem_add( primitive_string("containers"), span_of( deps_containers, 0 ) );
+    ok = ok && subsystem_register( primitive_string("math"), span_of( deps_math, 0 ) );
+    ok = ok && subsystem_register( primitive_string("allocators"), span_of( deps_allocators, 1 ) );
+    ok = ok && subsystem_register( primitive_string("g_library"), span_of( deps_g_library, 1 ) );
+    ok = ok && subsystem_register( primitive_string("g_thread"), span_of( deps_g_thread, 1 ) );
+    ok = ok && subsystem_register( primitive_string("g_logger"), span_of( deps_g_logger, 1 ) );
+    ok = ok && subsystem_register( primitive_string("entity"), span_of( deps_entity, 2 ) );
+    ok = ok && subsystem_register( primitive_string("linux"), span_of( deps_linux, 2 ) );
+    ok = ok && subsystem_register( primitive_string("container"), span_of( deps_container, 1 ) );
+    ok = ok && subsystem_register( primitive_string("assets"), span_of( deps_assets, 3 ) );
+    ok = ok && subsystem_register( primitive_string("vulkan"), span_of( deps_vulkan, 5 ) );
+    ok = ok && subsystem_register( primitive_string("windows"), span_of( deps_windows, 0 ) );
+    ok = ok && subsystem_register( primitive_string("sdl"), span_of( deps_sdl, 0 ) );
+    ok = ok && subsystem_register( primitive_string("containers"), span_of( deps_containers, 0 ) );
     CHECK( ok );
 
     /* One validator, one table (cached through the holder). */
@@ -136,5 +136,5 @@ TEST_CASE( "entity subsystem dependency ordering" )
             fstring( entry.data, entry.size() ) );
     }
 
-    g_subsystem_reset();
+    subsystem_reset();
 }

@@ -155,7 +155,7 @@ namespace tyon
      * dependency -> subsystem.
      */
 
-    enum class e_subsystem_error_kind : i32
+    enum class e_subsystem_error : i32
     {
         /* No error. */
         none = 0,
@@ -175,7 +175,7 @@ namespace tyon
 
     struct subsystem_error
     {
-        e_subsystem_error_kind kind = e_subsystem_error_kind::none;
+        e_subsystem_error kind = e_subsystem_error::none;
         i64 i_subsystem = -1;
         i64 i_dependency = -1;
     };
@@ -203,7 +203,7 @@ namespace tyon
     {
         bool is_valid = true;
         primitive_array<subsystem_node> nodes;
-        primitive_array<subsystem_error> validation_errors;
+        primitive_array<subsystem_error> errors;
         primitive_array<primitive_string> initialization_order;
         primitive_array<subsystem_layer> initialization_layers;
     };
@@ -215,7 +215,7 @@ namespace tyon
     PROC subsystem_push_error( i_allocator* allocator,
         primitive_array<subsystem_error>& errors,
         subsystem_validation& validation,
-        e_subsystem_error_kind error_kind,
+        e_subsystem_error error_kind,
         i64 i_subsystem, i64 i_dependency ) -> bool
     {
         bool grown = errors.change_allocation( allocator, errors.size() + 1 );
@@ -277,8 +277,8 @@ namespace tyon
             if (duplicate)
             {
                 bool sink_kept = subsystem_push_error( allocator,
-                    validation.validation_errors, validation,
-                    e_subsystem_error_kind::duplicate_subsystem,
+                    validation.errors, validation,
+                    e_subsystem_error::duplicate_subsystem,
                     i_system, i_duplicate );
                 if (sink_kept == false) { return validation; }
                 continue;
@@ -291,8 +291,8 @@ namespace tyon
             if (stored == false)
             {
                 bool sink_kept = subsystem_push_error( allocator,
-                    validation.validation_errors, validation,
-                    e_subsystem_error_kind::storage_exhausted,
+                    validation.errors, validation,
+                    e_subsystem_error::storage_exhausted,
                     i_system, -1 );
                 (void)sink_kept;
                 return validation;
@@ -330,8 +330,8 @@ namespace tyon
                 if (dependency_unknown)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::unknown_subsystem,
+                        validation.errors, validation,
+                        e_subsystem_error::unknown_subsystem,
                         i_node, -1 );
                     if (sink_kept == false) { return validation; }
                     continue;
@@ -340,8 +340,8 @@ namespace tyon
                 if (dependency_self)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::self_dependency,
+                        validation.errors, validation,
+                        e_subsystem_error::self_dependency,
                         i_node, i_dependency );
                     if (sink_kept == false) { return validation; }
                     continue;
@@ -355,8 +355,8 @@ namespace tyon
                 if (stored_edge == false)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::storage_exhausted,
+                        validation.errors, validation,
+                        e_subsystem_error::storage_exhausted,
                         i_node, i_dependency );
                     (void)sink_kept;
                     return validation;
@@ -377,8 +377,8 @@ namespace tyon
                 if (stored == false)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::storage_exhausted,
+                        validation.errors, validation,
+                        e_subsystem_error::storage_exhausted,
                         i_node, -1 );
                     (void)sink_kept;
                     return validation;
@@ -411,8 +411,8 @@ namespace tyon
                 if (exhausted)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::storage_exhausted,
+                        validation.errors, validation,
+                        e_subsystem_error::storage_exhausted,
                         i_node, -1 );
                     (void)sink_kept;
                     return validation;
@@ -426,8 +426,8 @@ namespace tyon
             if (stored_layer == false)
             {
                 bool sink_kept = subsystem_push_error( allocator,
-                    validation.validation_errors, validation,
-                    e_subsystem_error_kind::storage_exhausted, -1, -1 );
+                    validation.errors, validation,
+                    e_subsystem_error::storage_exhausted, -1, -1 );
                 (void)sink_kept;
                 return validation;
             }
@@ -453,8 +453,8 @@ namespace tyon
                         if (stored == false)
                         {
                             bool sink_kept = subsystem_push_error( allocator,
-                                validation.validation_errors, validation,
-                                e_subsystem_error_kind::storage_exhausted,
+                                validation.errors, validation,
+                                e_subsystem_error::storage_exhausted,
                                 i_next_node, -1 );
                             (void)sink_kept;
                             return validation;
@@ -474,8 +474,8 @@ namespace tyon
                 if (uninitialized)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
-                        validation.validation_errors, validation,
-                        e_subsystem_error_kind::cycle, i_node, -1 );
+                        validation.errors, validation,
+                        e_subsystem_error::cycle, i_node, -1 );
                     if (sink_kept == false) { return validation; }
                 }
             }
@@ -490,22 +490,22 @@ namespace tyon
      * pre-init needs. The pool is a `primitive_allocator`
      * (bump pool implementing the primitive allocator interface;
      * N is the template parameter: widen or narrow it here); rows
-     * live in a fixed `static_records` array. One input, one table,
+     * live in a fixed `records` array. One input, one table,
      * one validator, one output.
      *
      * Failure behavior: an invalid graph traps on the self-serve
-     * path; `validation_errors` is the test-only reporting path.
+     * path; `errors` is the test-only reporting path.
      * Lookups fall back read-through to the table on a
      * `g_entity->names` miss; nothing is ever written back.
      */
     struct subsystem_context
     {
         primitive_allocator<64 * 1024> pool;
-        subsystem_record static_records[64] = {};
-        /* Parallel ids: `static_ids[i]` is the `uid` for
-         * `static_records[i].name`. Kept fat-side because the record
+        subsystem_record records[64] = {};
+        /* Parallel ids: `ids[i]` is the `uid` for
+         * `records[i].name`. Kept fat-side because the record
          * carries names only. */
-        uid static_ids[64] = {};
+        uid ids[64] = {};
         i64 i_record_size = 0;
         subsystem_validation validation;
         i64 validation_runs = 0;
@@ -513,7 +513,7 @@ namespace tyon
         PROC release_validation() -> void
         {
             validation.nodes.change_allocation( 0 );
-            validation.validation_errors.change_allocation( 0 );
+            validation.errors.change_allocation( 0 );
             validation.initialization_order.change_allocation( 0 );
             validation.initialization_layers.change_allocation( 0 );
             pool.reset();
@@ -522,7 +522,7 @@ namespace tyon
 
     /* The single static holder. `extern` (defined in
      * `tachyon_entity.cpp`): dynamic initialization across TUs is
-     * unordered, so a static-init-time `g_subsystem_add` can touch
+     * unordered, so a static-init-time `subsystem_register` can touch
      * this before its constructor runs.
      */
     extern subsystem_context g_subsystem;
@@ -533,7 +533,7 @@ namespace tyon
      * false when the table is full. Null name is a POSIT trap.
      */
     inline
-    PROC g_subsystem_add( primitive_string name,
+    PROC subsystem_register( primitive_string name,
         primitive_span<primitive_string> dependencies ) -> bool
     {
         /* POSIT: null name is a contract violation (hard trap). */
@@ -545,8 +545,8 @@ namespace tyon
         subsystem_record record;
         record.name = name;
         record.dependencies = dependencies;
-        context.static_records[context.i_record_size] = record;
-        context.static_ids[context.i_record_size] = uuid_generate();
+        context.records[context.i_record_size] = record;
+        context.ids[context.i_record_size] = uuid_generate();
         /* A new row invalidates the cached output (it no longer
          * describes the table). Release the cached blocks while the
          * pool still backs them, then reset the pool. */
@@ -563,11 +563,11 @@ namespace tyon
      * holder's static array; the holder outlives the span.
      */
     inline
-    PROC g_subsystem_table() -> primitive_span<subsystem_record>
+    PROC subsystem_table() -> primitive_span<subsystem_record>
     {
         subsystem_context& context = g_subsystem;
         primitive_span<subsystem_record> table;
-        table.data = context.static_records;
+        table.data = context.records;
         table.size_ = context.i_record_size;
         return table;
     }
@@ -588,7 +588,7 @@ namespace tyon
              * backs them, then reset before the fresh run. */
             context.release_validation();
             context.validation = subsystem_validate_subsystems(
-                &context.pool, g_subsystem_table() );
+                &context.pool, subsystem_table() );
             context.validation_runs = context.validation_runs + 1;
         }
         return context.validation;
@@ -599,7 +599,7 @@ namespace tyon
      * position; `initialization_layers` is the layer position.
      * `false` also when validation itself failed or the name is
      * unknown. Invalid graphs trap via
-     * `subsystem_validate_self_checked`.
+     * `subsystem_validate_self_or_trap`.
      */
     inline
     PROC subsystem_validate_self( primitive_string name ) -> bool
@@ -658,7 +658,7 @@ namespace tyon
      * (failure behavior: hard trap at boot; errors for tests only).
      */
     inline
-    PROC subsystem_validate_self_checked( primitive_string name ) -> void
+    PROC subsystem_validate_self_or_trap( primitive_string name ) -> void
     {
         bool name_empty = (name.empty());
         TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
@@ -671,7 +671,7 @@ namespace tyon
      * the pool, and the cached validation. Releases cached blocks
      * while the pool still backs them, then resets. */
     inline
-    PROC g_subsystem_reset() -> void
+    PROC subsystem_reset() -> void
     {
         subsystem_context& context = g_subsystem;
         context.i_record_size = 0;
@@ -691,9 +691,9 @@ namespace tyon
         primitive_string result;
         for (i64 i = 0; i < context.i_record_size; ++i)
         {
-            bool id_match = (context.static_ids[i] == arg);
+            bool id_match = (context.ids[i] == arg);
             if (id_match)
-            {   result = context.static_records[i].name; break; }
+            {   result = context.records[i].name; break; }
         }
         return result;
     }
@@ -707,8 +707,8 @@ namespace tyon
         if (empty) { return result; }
         for (i64 i = 0; i < context.i_record_size; ++i)
         {
-            bool name_match = (context.static_records[i].name == arg);
-            if (name_match) { result = context.static_ids[i]; break; }
+            bool name_match = (context.records[i].name == arg);
+            if (name_match) { result = context.ids[i]; break; }
         }
         return result;
     }

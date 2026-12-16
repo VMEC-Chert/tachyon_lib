@@ -834,3 +834,6 @@ ownership all ok, fat subsystem test `failures=0`. `bazel` absent.
 * `2026-12-16 18:57 UTC` — `g_subsystem()` function-local static accessor converted to `extern subsystem_context g_subsystem;` (declared `tachyon_entity.h`, defined `tachyon_entity.cpp`).
   Owner directive; accepts unordered cross-TU dynamic initialization.
 * `2026-12-16 18:58 UTC` — verified: `tachyon_entity.cpp` compiles, fat subsystem test `failures=0` with real definition linked, four primitive probes `all ok`; plan note appended under "Design: the static holder".
+* `2026-12-16 19:03 UTC` — naming uniformity renames in `tachyon_entity.h` + AI test: `g_subsystem_add/table/reset` -> `subsystem_register/table/reset`;
+  `e_subsystem_error_kind` -> `e_subsystem_error`; `validation_errors` -> `errors`; `static_records`/`static_ids` -> `records`/`ids`;
+  `subsystem_validate_self_checked` -> `subsystem_validate_self_or_trap`. Verified `failures=0`, four probes `all ok`.
