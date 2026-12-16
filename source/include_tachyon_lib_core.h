@@ -5,11 +5,7 @@
  * Keeps all includes in the same place and makes the include order easier and straightforward
  * This is also typically *much* faser for the compilers/linkers to deal with */
 
-/* The monolithic build is the fat build: mini-library self-includes
- * are off here, so primitive headers compile against the full
- * library. `TYON_MINI_LIBRARY` controls include ordering ONLY
- * (self-includes vs this header) — it must never gate logic;
- * behavior differences belong to the allocator/interface choice. */
+/* Mini-library self-includes off in the monolithic build. */
 #ifndef TYON_MINI_LIBRARY
     #define TYON_MINI_LIBRARY 0
 #endif
@@ -165,16 +161,15 @@
 
 /* NOTE: DO NOT TOUCH the order on these includes, their order is baked by
    dependency resolution order. */
+/* Primitives first: tachyon_library.h uses raw_pointer /
+ * i_allocator / pointer by value. */
+#include "tachyon_primitive_math.h"
+#include "tachyon_primitive_containers.h"
 #include "tachyon_library.h"
 #include "tachyon_safety.h"
 #include "tachyon_containers.h"
 #include "tachyon_math.h"
 #include "tachyon_threading.h"
-
-/* Primitive containers join here: the monolithic include solves the
- * dependency order. They land after primitive math (in_range_i64)
- * and before the platform/entity includes that consume them. */
-#include "tachyon_primitive_containers.h"
 
 /** SECTION: Platform Specific Includes. */
 #include "tachyon_platform_common.h"

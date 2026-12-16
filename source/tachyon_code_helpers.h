@@ -18,8 +18,6 @@
     #define TYON_MINI_LIBRARY 1
 #endif
 // NOTE: If we're using this library in a tiny low dependency configuration, include headers manually.
-// Include ordering only: this macro must never gate logic (behavior
-// differences belong to interface/template polymorphism, not #if).
 #if (TYON_MINI_LIBRARY)
 #include <cstdint>
 #include "tachyon_compiler_reflection.h"

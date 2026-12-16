@@ -315,6 +315,16 @@ TYON_CUDA_SHARED constexpr
 PROC in_range_i64( i64 value, i64 min, i64 max ) -> bool
 {   return in_range( value, min, max ); }
 
+/** Clamp `a1` into [edge0, edge1]. */
+constexpr TYON_CUDA_SHARED
+PROC clamp_range_i64( i64 edge0, i64 edge1, i64 a1 ) -> i64
+{
+    using T = i64;
+    T low_clamp = (a1 > edge0 ? a1 : edge0 );
+    T high_low_clamp = (low_clamp < edge1 ? low_clamp : edge1);
+    return high_low_clamp;
+}
+
 TYON_CUDA_SHARED constexpr
 PROC in_range_exclusive_i64( i64 value, i64 min, i64 max ) -> bool
 {   return in_range_exclusive( value, min, max ); }

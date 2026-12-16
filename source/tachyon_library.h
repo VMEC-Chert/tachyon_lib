@@ -125,9 +125,7 @@ namespace tyon
 
     FORWARD struct memory_stack_allocator;
     FORWARD struct memory_system_allocator;
-    FORWARD struct i_allocator;
     FORWARD struct null_type;
-    FORWARD struct raw_pointer;
     FORWARD struct uid;
     FORWARD struct u128;
     FORWARD struct asset;
@@ -206,135 +204,6 @@ namespace tyon
 
     TYON_API extern null_type null;
     extern thread_local thread_context* g_thread;
-
-    struct raw_pointer
-    {
-        byte* data = nullptr;
-
-        COPY_CONSTRUCTOR raw_pointer()
-        {}
-
-        COPY_CONSTRUCTOR raw_pointer( const raw_pointer& rhs )
-        { this->data = rhs.data; }
-
-        CONSTRUCTOR raw_pointer( void* rhs )
-        { this->data = reinterpret_cast<byte*>(rhs); }
-
-        COPY_ASSIGNMENT PROC operator=( const raw_pointer& rhs ) -> raw_pointer&
-        { this->data = rhs.data;
-            return *this;
-        }
-
-        inline byte&
-        operator [] ( i64 arg)
-        { return data[arg]; }
-
-        /** return the address as if 'arg' is added using pointer arithmatic */
-        template <typename T>
-        T*
-        stride( i64 arg )
-        {
-            T* base = reinterpret_cast<T*>( data );
-            return  (base + arg);
-        }
-
-        /** Index using the stride of sizeof(T)
-         *
-         * This means treating the adress as a pointer of type 'T' and accessing it as if
-         * it were an array using 'arg' as the index. */
-        template <typename T>
-        T&
-        stride_as( i64 arg )
-        { return reinterpret_cast<T*>(data)[arg]; }
-
-        /* 'reinterpret_cast' value pointed to by 'data' as type 'T'.
-         *
-         * This is a conventience function to make it easier to do
-         * type-casting. Since this is a raw pointer it carries no sense of
-         * typing information. So we don't, and cannot possibly do "type-safe"
-         * conversions. */
-        template <typename T>
-        TYON_FORCEINLINE T&
-        as()
-        { return *reinterpret_cast<T*>(data); }
-
-        TYON_FORCEINLINE u32&
-        as_u32()
-        { return *reinterpret_cast<u32*>(data); }
-
-        TYON_FORCEINLINE u64&
-        as_u64()
-        { return *reinterpret_cast<u64*>(data); }
-
-        TYON_FORCEINLINE u128&
-        as_u128()
-        { return *reinterpret_cast<u128*>(data); }
-
-        /** De-reference the data as if it were a byte */
-        TYON_FORCEINLINE byte&
-        operator * ()
-        { return (*data); }
-
-        /** Perform pointer arithmatic, 1 unit is a byte */
-        raw_pointer
-        operator + ( i64 rhs )
-        { return raw_pointer { data + rhs }; }
-
-        /** Perform pointer arithmatic, 1 unit is a byte */
-        void
-        operator += ( i64 rhs )
-        { this->data += rhs; }
-
-        /** Perform pointer arithmatic, 1 unit is a byte */
-        raw_pointer
-        operator - ( i64 rhs )
-        { return raw_pointer { data - rhs }; }
-
-        /** Perform pointer arithmatic, 1 unit is a byte */
-        void
-        operator -= ( i64 rhs )
-        { this->data -= rhs; }
-
-        /** Perform pointer arithmatic, increment by 1, 1 unit is a byte */
-        raw_pointer
-        operator ++ ()
-        { this->data += 1; return *this; }
-
-        /** Post-Fix Operator pointer arithmatic, 1 unit is a byte */
-        raw_pointer
-        operator ++ ( i32 )
-        {
-            raw_pointer result = *this;
-            this->data += 1;
-            return result;
-        }
-
-        /* Convert to 'void*'.
-         *
-         * This makes this a full primitive replacement */
-        inline
-        operator void* ()
-        { return data; }
-
-        /* Convert to any pointer
-         *
-         * This provides behaviour similar to C's 'void*'. Where it is a generic
-         * pointer interchangible with any other pointer. */
-        template <typename T>
-        inline
-        operator T* ()
-        { return reinterpret_cast<T*>( data ); }
-
-        /* Allow comparison to nullptr like 'void*' */
-        inline bool
-        operator == ( std::nullptr_t rhs )
-        { (void)(rhs); return data == nullptr; }
-
-        /* Allow comparison to nullptr like 'void*' */
-        inline bool
-        operator != ( std::nullptr_t rhs )
-        { (void)(rhs); return data != nullptr; }
-    };
 
     // -- Math Constants --
     constexpr f64 tau_ = 6.283185307;
@@ -430,55 +299,7 @@ namespace tyon
     }
     using e_protection = protection::type;
 
-    struct allocator_info
-    {
-        isize os_reserved {};
-        isize os_physical {};
-        isize user_allocated {};
-        i64 churn {};
-        isize churn_bytes {};
-        i64 allocations {};
-        i64 deallocations {};
-        i64 blanked_blocks {};
-        i64 blocks {};
-        isize block_size {};
-        isize os_page_size {};
-        isize os_large_page_size {};
-    };
 
-    struct i_allocator
-    {
-        template <typename T> constexpr
-        PROC allocate( isize count ) -> T*
-        {
-            T* result = nullptr;
-            if (std::is_constant_evaluated() == false)
-            {
-                // PROFILE_SCOPE_FUNCTION();
-                ERROR_GUARD( count >= 0, "" );
-                i64 size_bytes = (sizeof(T) * count);
-                result = allocate_raw( size_bytes, alignof(T) );
-                // Placement New - default allocate storage
-                new(result) T[count] {};
-            }
-            else
-            {
-                // Constant evaluation, just call normal new
-                result = new T[count];
-            }
-            return result;
-        }
-
-        virtual raw_pointer allocate_raw( isize bytes, isize alignment = 1 ) PURE;
-        PROC virtual allocate_raw_fast( i64 bytes, isize alignment = 1 ) -> raw_pointer PURE;
-        PROC virtual allocate_relocate( void* reference, i64 bytes ) -> raw_pointer PURE;
-        virtual void deallocate( void* address ) PURE;
-        /** Clear all stored allocations and zero memory */
-        virtual void blank_all() PURE;
-        virtual allocator_info get_memory_statistics() PURE;
-        virtual DESTRUCTOR ~i_allocator();
-    };
-    using i_memory_allocator = i_allocator;
 
     struct stack_entry
     {
@@ -1952,15 +1773,6 @@ namespace tyon
         logger_write_message( g_logger, category, message, e_log_entry::error, location );
     }
 
-    // NOTE: Needs to be here because of resolution order
-    constexpr TYON_CUDA_SHARED
-    PROC clamp_range_i64( i64 edge0, i64 edge1, i64 a1 ) -> i64
-    {
-        using T = i64;
-        T low_clamp = (a1 > edge0 ? a1 : edge0 );
-        T high_low_clamp = (low_clamp < edge1 ? low_clamp : edge1);
-        return high_low_clamp;
-    }
 
     /** This is a std::span-like fat pointer. It carries a size with some error checking
 
@@ -1968,152 +1780,11 @@ namespace tyon
         but I couldn't make it work with the much faster and simpler no-destructor arena
         based allocation system. Instead I would need double indrection and persist the
         pointer through arena destruction.  */
-    template <typename T>
-    struct pointer
-    {
-        using t_self = pointer<T>;
-        T* data = nullptr;
-        i64 size_ = 0;
-        i_memory_allocator* allocator_ = nullptr;
-
-        CONSTRUCTOR pointer() = default;
-
-        /** NOTE: Don't try to construct with 'pointer<T> foo = pointer'.
-            C++ explicit construction rules don't allow this. */
-        TYON_CUDA_SHARED
-        CONSTRUCTOR pointer( T* arg ) : data(arg), size_(1) {}
-
-        explicit TYON_CUDA_SHARED
-        CONSTRUCTOR pointer( T* arg, i64 count ) : data(arg), size_(count){}
-
-        explicit TYON_CUDA_SHARED
-        CONSTRUCTOR pointer( void* arg, i64 count = 1 ) : data((T*)arg), size_(count) {}
-
-        explicit TYON_CUDA_SHARED
-        COPY_CONSTRUCTOR pointer( const t_self& arg ) : data(arg.data), size_(arg.size_) {}
-
-        TYON_CUDA_SHARED
-        COPY_CONSTRUCTOR pointer( const std::nullptr_t& _arg ) : data(nullptr), size_(0) {}
-
-        PROC operator= ( T* arg ) -> t_self& { data = arg; size_ = 1; return *this; }
-        PROC operator= ( std::nullptr_t _arg ) -> t_self& { data = nullptr; size_ = 0; return *this; }
-
-        // Derference Operator
-        TYON_CUDA_SHARED
-        PROC operator* ()  -> T&
-        {   ERROR_GUARD( data, "Dereferenced a null pointer" );
-            return (*data);
-        }
-
-        TYON_CUDA_SHARED
-        PROC operator-> () -> T*
-        {   ERROR_GUARD( data, "Dereferenced a null pointer" );;
-            return (data);
-        }
-
-        TYON_CUDA_SHARED
-        PROC operator[] ( i64 i ) -> T&
-        {   return data[ clamp_range_i64(0, size_, i) ]; }
-
-        /** Return a fat pointer copy with an offset applied, shrinking the size_ appropriately.
-
-            NOTE: When a negative offset is passed pointer size_ will always be null. */
-        // TODO: Untested
-        PROC operator+ ( i64 arg ) const -> t_self
-        {   t_self result = t_self { data + arg, size_ - arg };
-            if (this->size_ < 0 || arg < 0)
-            {   result.data = nullptr;
-                result.size_ = 0;
-            }
-            return t_self {result};
-        }
-
-        // TODO: Untested
-        PROC operator+ ( i32 arg ) const -> t_self { return (*this + i64(arg)); }
-        PROC operator+= ( i64 arg ) const -> t_self& { return *this = (*this + arg); }
-
-        // TODO: Untested
-        PROC slicing_move( t_self& other, i64 offset, i64 new_size = 0 ) -> t_self
-        {   T* address = this->data + offset;
-            i64 final_size = 0;
-
-            i64 desired_size = (new_size ? new_size : this->size_);
-            // Calculate where we are relative to the other span
-            i64 other_diff = (address - other.data);
-            // Calculate how far it would be to the end of the array
-            i64 distance_to_end = other.size_ - (other_diff + other.size_);
-            // This slice can't possible be valid the address compeltely below the other's range
-            bool address_within_other = (other_diff >= 0);
-            bool range_left_of_end = (distance_to_end - desired_size) >= 0;
-
-            // This no longer affects logic, we can just take the remaining size_ verbatim and fix it
-            final_size = distance_to_end;
-            if (address_within_other == false || range_left_of_end == false)
-            {   address = nullptr;
-                final_size = 0;
-            }
-
-            return t_self { address, final_size };
-        }
-
-        PROC get() const -> T* { return data; }
-        PROC size() const -> i64 { return size_; }
-        operator T*() const { return data; }
-        explicit operator void*() const { return data; }
-
-        template <typename t_span> explicit
-        operator t_span() const { return t_span{ this->data, this->size_ }; }
-
-        operator bool() const { return (data && (size_ > 0)); }
-
-        friend
-        PROC operator== (const t_self& lhs, const t_self& rhs)-> bool
-        {   return lhs.data == rhs.data; };
-
-        friend
-        PROC operator== (const t_self& lhs, std::nullptr_t) -> bool
-        {   return lhs.data == nullptr; };
-
-#ifdef __cpp_lib_span
-        operator std::span<T>()
-        {   return std::span<T> { data, size_ }; }
-#endif
-        PROC allocator() const -> i_allocator*
-        {   return allocator_; }
-
-        PROC allocator_set( i_allocator* arg ) -> void
-        {   allocator_ = arg; }
-    };
 
 
-    template <typename T>
-    struct thread_pointer final : pointer<T>
-    {
-        using t_self = thread_pointer<T>;
-        using pointer<T>::pointer;
-    };
 
-    template <typename T>
-    struct cpu_pointer : pointer<T>
-    {
-        using t_self = cpu_pointer<T>;
-        using pointer<T>::pointer; // Inherit constructor
-    };
 
-    template <typename T>
-    struct gpu_pointer  : pointer<T>
-    {
-        using t_self = gpu_pointer<T>;
-        using pointer<T>::pointer; // Inherit constructor
-        using pointer<T>::operator=;
-    };
 
-    template <typename T>
-    struct unified_pointer : pointer<T>
-    {
-        using t_self = unified_pointer<T>;
-        using pointer<T>::pointer; // Inherit constructor
-    };
 
     namespace e_ascii
     {

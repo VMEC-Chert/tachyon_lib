@@ -17,26 +17,266 @@
 namespace tyon
 {
 
-/* The primitive allocator interface: the same allocate/deallocate
- * pair the fat `i_allocator` exposes (`tachyon_library.h:472,475`),
- * declared primitive-side so pre-init code needs no fat header.
- * Fat allocators adapt to it where `i_allocator` is complete. */
-struct primitive_allocator_iface
+struct u128;
+
+struct raw_pointer
 {
-    virtual PROC allocate_raw( isize bytes, isize alignment = 1 ) -> void* PURE;
-    virtual PROC deallocate( void* pointer ) -> void PURE;
-    virtual DESTRUCTOR ~primitive_allocator_iface() {}
+    byte* data = nullptr;
+
+    COPY_CONSTRUCTOR raw_pointer()
+    {}
+
+    COPY_CONSTRUCTOR raw_pointer( const raw_pointer& rhs )
+    { this->data = rhs.data; }
+
+    CONSTRUCTOR raw_pointer( void* rhs )
+    { this->data = reinterpret_cast<byte*>(rhs); }
+
+    COPY_ASSIGNMENT PROC operator=( const raw_pointer& rhs ) -> raw_pointer&
+    { this->data = rhs.data;
+        return *this;
+    }
+
+    inline byte&
+    operator [] ( i64 arg)
+    { return data[arg]; }
+
+    template <typename T>
+    T*
+    stride( i64 arg )
+    {
+        T* base = reinterpret_cast<T*>( data );
+        return  (base + arg);
+    }
+
+    template <typename T>
+    T&
+    stride_as( i64 arg )
+    { return reinterpret_cast<T*>(data)[arg]; }
+
+    template <typename T>
+    TYON_FORCEINLINE T&
+    as()
+    { return *reinterpret_cast<T*>(data); }
+
+    TYON_FORCEINLINE u32&
+    as_u32()
+    { return *reinterpret_cast<u32*>(data); }
+
+    TYON_FORCEINLINE u64&
+    as_u64()
+    { return *reinterpret_cast<u64*>(data); }
+
+    TYON_FORCEINLINE u128&
+    as_u128()
+    { return *reinterpret_cast<u128*>(data); }
+
+    TYON_FORCEINLINE byte&
+    operator * ()
+    { return (*data); }
+
+    raw_pointer
+    operator + ( i64 rhs )
+    { return raw_pointer { data + rhs }; }
+
+    void
+    operator += ( i64 rhs )
+    { this->data += rhs; }
+
+    raw_pointer
+    operator - ( i64 rhs )
+    { return raw_pointer { data - rhs }; }
+
+    void
+    operator -= ( i64 rhs )
+    { this->data -= rhs; }
+
+    raw_pointer
+    operator ++ ()
+    { this->data += 1; return *this; }
+
+    raw_pointer
+    operator ++ ( i32 )
+    {
+        raw_pointer result = *this;
+        this->data += 1;
+        return result;
+    }
+
+    inline
+    operator void* ()
+    { return data; }
+
+    template <typename T>
+    inline
+    operator T* ()
+    { return reinterpret_cast<T*>( data ); }
+
+    inline bool
+    operator == ( std::nullptr_t rhs )
+    { (void)(rhs); return data == nullptr; }
+
+    inline bool
+    operator != ( std::nullptr_t rhs )
+    { (void)(rhs); return data != nullptr; }
 };
 
-/* Bump allocator over a fixed pool.
- *
- * Note:  pool is blank at construction and re-blanked
- * wholesale by `reset()`
- *
- * NOTE: Non movable
- */
+struct allocator_info
+{
+    isize os_reserved {};
+    isize os_physical {};
+    isize user_allocated {};
+    i64 churn {};
+    isize churn_bytes {};
+    i64 allocations {};
+    i64 deallocations {};
+    i64 blanked_blocks {};
+    i64 blocks {};
+    isize block_size {};
+    isize os_page_size {};
+    isize os_large_page_size {};
+};
+
+struct i_allocator
+{
+    template <typename T> constexpr
+    PROC allocate( isize count ) -> T*
+    {
+        T* result = nullptr;
+        if (std::is_constant_evaluated() == false)
+        {
+            TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
+            i64 size_bytes = (sizeof(T) * count);
+            result = allocate_raw( size_bytes, alignof(T) );
+            new(result) T[count] {};
+        }
+        else
+        {
+            result = new T[count];
+        }
+        return result;
+    }
+
+    virtual raw_pointer allocate_raw( isize bytes, isize alignment = 1 ) PURE;
+    PROC virtual allocate_raw_fast( i64 bytes, isize alignment = 1 ) -> raw_pointer PURE;
+    PROC virtual allocate_relocate( void* reference, i64 bytes ) -> raw_pointer PURE;
+    virtual void deallocate( void* address ) PURE;
+    /** Clear all stored allocations and zero memory */
+    virtual void blank_all() PURE;
+    virtual allocator_info get_memory_statistics() PURE;
+    virtual DESTRUCTOR ~i_allocator();
+};
+using i_memory_allocator = i_allocator;
+
+/* Span-like fat pointer: carries size + producing allocator. */
+template <typename T>
+struct pointer
+{
+    using t_self = pointer<T>;
+    T* data = nullptr;
+    i64 size_ = 0;
+    i_memory_allocator* allocator_ = nullptr;
+
+    CONSTRUCTOR pointer() = default;
+
+    TYON_CUDA_SHARED
+    CONSTRUCTOR pointer( T* arg ) : data(arg), size_(1) {}
+
+    explicit TYON_CUDA_SHARED
+    CONSTRUCTOR pointer( T* arg, i64 count ) : data(arg), size_(count){}
+
+    explicit TYON_CUDA_SHARED
+    CONSTRUCTOR pointer( void* arg, i64 count = 1 ) : data((T*)arg), size_(count) {}
+
+    explicit TYON_CUDA_SHARED
+    COPY_CONSTRUCTOR pointer( const t_self& arg ) : data(arg.data), size_(arg.size_) {}
+
+    TYON_CUDA_SHARED
+    COPY_CONSTRUCTOR pointer( const std::nullptr_t& _arg ) : data(nullptr), size_(0) {}
+
+    PROC operator= ( T* arg ) -> t_self& { data = arg; size_ = 1; return *this; }
+    PROC operator= ( std::nullptr_t _arg ) -> t_self& { data = nullptr; size_ = 0; return *this; }
+
+    TYON_CUDA_SHARED
+    PROC operator* ()  -> T&
+    {   TYON_PRIMITIVE_POSIT_GOOD( data != nullptr, "Dereferenced a null pointer" );
+        return (*data);
+    }
+
+    TYON_CUDA_SHARED
+    PROC operator-> () -> T*
+    {   TYON_PRIMITIVE_POSIT_GOOD( data != nullptr, "Dereferenced a null pointer" );
+        return (data);
+    }
+
+    TYON_CUDA_SHARED
+    PROC operator[] ( i64 i ) -> T&
+    {   return data[ clamp_range_i64(0, size_, i) ]; }
+
+    PROC operator+ ( i64 arg ) const -> t_self
+    {   t_self result = t_self { data + arg, size_ - arg };
+        if (this->size_ < 0 || arg < 0)
+        {   result.data = nullptr;
+            result.size_ = 0;
+        }
+        return t_self {result};
+    }
+
+    PROC operator+ ( i32 arg ) const -> t_self { return (*this + i64(arg)); }
+    PROC operator+= ( i64 arg ) const -> t_self& { return *this = (*this + arg); }
+
+    PROC slicing_move( t_self& other, i64 offset, i64 new_size = 0 ) -> t_self
+    {   T* address = this->data + offset;
+        i64 final_size = 0;
+
+        i64 desired_size = (new_size ? new_size : this->size_);
+        i64 other_diff = (address - other.data);
+        i64 distance_to_end = other.size_ - (other_diff + other.size_);
+
+        bool address_within_other = (other_diff >= 0);
+        bool range_left_of_end = (distance_to_end - desired_size) >= 0;
+
+        final_size = distance_to_end;
+        if (address_within_other == false || range_left_of_end == false)
+        {   address = nullptr;
+            final_size = 0;
+        }
+
+        return t_self { address, final_size };
+    }
+
+    PROC get() const -> T* { return data; }
+    PROC size() const -> i64 { return size_; }
+    operator T*() const { return data; }
+    explicit operator void*() const { return data; }
+
+    template <typename t_span> explicit
+    operator t_span() const { return t_span{ this->data, this->size_ }; }
+
+    operator bool() const { return (data && (size_ > 0)); }
+
+    friend
+    PROC operator== (const t_self& lhs, const t_self& rhs)-> bool
+    {   return lhs.data == rhs.data; };
+
+    friend
+    PROC operator== (const t_self& lhs, std::nullptr_t) -> bool
+    {   return lhs.data == nullptr; };
+
+#ifdef __cpp_lib_span
+    operator std::span<T>()
+    {   return std::span<T> { data, size_ }; }
+#endif
+    PROC allocator() const -> i_allocator*
+    {   return allocator_; }
+
+    PROC allocator_set( i_allocator* arg ) -> void
+    {   allocator_ = arg; }
+};
+
+/* Bump allocator over a fixed pool. NOTE: Non movable. */
 template <isize pool_capacity>
-struct primitive_allocator : primitive_allocator_iface
+struct primitive_allocator : i_allocator
 {
     alignas(16) byte memory[pool_capacity]{};
     isize size_reserved = 0;
@@ -54,13 +294,7 @@ struct primitive_allocator : primitive_allocator_iface
     PROC operator= ( const primitive_allocator& rhs ) = delete;
     PROC operator= ( primitive_allocator&& rhs ) = delete;
 
-    /** The pool is embedded (`memory`), so the only broken states
-     * are impossible construction and exhaustion — the latter is
-     * the only soft path; contracts trap. No per-allocation
-     * zeroing: the pool is blank at construction and re-blanked
-     * wholesale by reset(), and the bump only moves forward
-     * between resets, so handed-out ranges are already blank.
-     * Placement construction overwrites active elements on top. */
+    /* Pool is blank at construction/reset; no per-allocation zeroing. */
     PROC allocate( isize bytes, isize alignment, isize* i_offset ) -> void*
     {
         TYON_PRIMITIVE_POSIT_BAD( size_reserved < 0, "pool capacity is negative" );
@@ -70,8 +304,6 @@ struct primitive_allocator : primitive_allocator_iface
         TYON_PRIMITIVE_POSIT_BAD( alignment <= 0, "alignment must be positive" );
         TYON_PRIMITIVE_POSIT_GOOD( i_offset != nullptr, "offset out-param is null" );
         if (i_offset != nullptr) { *i_offset = -1; }
-        /* POSITs above already trap the broken-pool and bad-request
-         * cases, so only exhaustion reaches here as a soft path. */
         isize advance = size_;
         isize remainder = advance % alignment;
         if (remainder != 0) { advance = advance + (alignment - remainder); }
@@ -82,14 +314,34 @@ struct primitive_allocator : primitive_allocator_iface
         return pointer;
     }
 
-    PROC allocate_raw( isize bytes, isize alignment = 1 ) -> void* override
+    raw_pointer allocate_raw( isize bytes, isize alignment = 1 ) override
     {
         isize i_offset = -1;
-        return allocate( bytes, alignment, &i_offset );
+        return raw_pointer( allocate( bytes, alignment, &i_offset ) );
+    }
+
+    PROC allocate_raw_fast( i64 bytes, isize alignment = 1 ) -> raw_pointer override
+    {
+        return allocate_raw( bytes, alignment );
+    }
+
+    PROC allocate_relocate( void* reference, i64 bytes ) -> raw_pointer override
+    {
+        if (reference == nullptr || bytes <= 0) { return {}; }
+        raw_pointer result = allocate_raw( bytes, 1 );
+        if (result)
+        {
+            std::memcpy( result.data, reference, static_cast<usize>( bytes ) );
+        }
+        return result;
     }
 
     void deallocate( void* pointer ) override
     {   (void)pointer; }
+
+    void blank_all() override { reset(); }
+
+    allocator_info get_memory_statistics() override { return {}; }
 
     /* Zeroes the whole pool and rewinds.
        NOTE: All pointers will be invalid after this. */
@@ -100,9 +352,7 @@ struct primitive_allocator : primitive_allocator_iface
     }
 };
 
-/* Owning array mirroring `tyon::array`.
- * NOTE: `push_tail` requires reserved space from change_allocation and returns false when full.
- */
+/* Owning array mirroring `tyon::array`. */
 template <typename T>
 struct primitive_array
 {
@@ -111,7 +361,7 @@ struct primitive_array
     isize size_ = 0;
     /* Allocator that produced `data`, as in `pointer<T>::allocator_`
      * (`tachyon_library.h:1977`). Null = borrowed. */
-    primitive_allocator_iface* allocator_ = nullptr;
+    i_allocator* allocator_ = nullptr;
     /* Enforce RAII, as in `tyon::array` (`tachyon_containers.h:299`). */
     bool autofree = true;
 
@@ -166,7 +416,7 @@ struct primitive_array
         rhs.size_reserved = tmp_size_reserved;
         rhs.size_ = tmp_size_;
         rhs.autofree = tmp_autofree;
-        primitive_allocator_iface* tmp_allocator = lhs.allocator_;
+        i_allocator* tmp_allocator = lhs.allocator_;
         lhs.allocator_ = rhs.allocator_;
         rhs.allocator_ = tmp_allocator;
     }
@@ -192,8 +442,7 @@ struct primitive_array
             if (data != nullptr)
             {
                 isize byte_amount = size_reserved * static_cast<isize>( sizeof( T ) );
-                /* Elements are already destroyed; scrubbing the raw
-                 * storage bytes is the free-side zero invariant. */
+                /* Elements destroyed; scrub raw storage. */
                 std::memset( static_cast<void*>( data ), 0,
                     static_cast<usize>( byte_amount ) );
                 if (allocator_ != nullptr)
@@ -226,8 +475,8 @@ struct primitive_array
      * (`tachyon_containers.h:412,422,447`). `0` releases through
      * `old_allocator` via `cleanup`. Failed allocation returns
      * false and leaves the array untouched. */
-    PROC change_allocation_impl( primitive_allocator_iface* new_allocator,
-        primitive_allocator_iface* old_allocator, isize count ) -> bool
+    PROC change_allocation_impl( i_allocator* new_allocator,
+        i_allocator* old_allocator, isize count ) -> bool
     {
         TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
         if (count == 0)
@@ -294,9 +543,9 @@ struct primitive_array
      * `array::change_allocation` (`tachyon_containers.h:398-402`),
      * except the producing allocator is saved first so the old
      * block is released through it on re-homing. */
-    PROC change_allocation( primitive_allocator_iface* allocator, isize count ) -> bool
+    PROC change_allocation( i_allocator* allocator, isize count ) -> bool
     {
-        primitive_allocator_iface* old_allocator = allocator_;
+        i_allocator* old_allocator = allocator_;
         return change_allocation_impl( allocator, old_allocator, count );
     }
 

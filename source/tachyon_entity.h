@@ -22,31 +22,6 @@ namespace tyon
     FORWARD inline PROC entity_lookup_name( uid arg ) -> fstring_view;
     FORWARD inline PROC entity_lookup_id_by_name( fstring arg ) -> uid;
 
-    /* Fat-side adapter: presents a library `i_allocator` through
-     * the primitive interface, so post-init code can drive
-     * `primitive_array` storage from `g_allocator` (or any fat
-     * allocator) while pre-init code uses the bump pool directly.
-     * Lives here because `i_allocator` is complete only fat-side;
-     * the primitive header stays dependency-free. */
-    struct primitive_i_allocator_adapter : primitive_allocator_iface
-    {
-        i_allocator* owner = nullptr;
-
-        CONSTRUCTOR primitive_i_allocator_adapter() = default;
-        CONSTRUCTOR primitive_i_allocator_adapter( i_allocator* arg ) : owner( arg ) {}
-
-        PROC allocate_raw( isize bytes, isize alignment = 1 ) -> void* override
-        {
-            if (owner == nullptr) { return nullptr; }
-            return static_cast<void*>( owner->allocate_raw( bytes, alignment ) );
-        }
-        void deallocate( void* pointer ) override
-        {
-            if (owner == nullptr) { return; }
-            owner->deallocate( pointer );
-        }
-    };
-
     template <typename t_entity>
     struct entity_uid
     {
@@ -237,7 +212,7 @@ namespace tyon
      * (fatal). Reserves `errors` up front: allocation lives on
      * reserve, not on push, so the push itself can never allocate. */
     inline
-    PROC subsystem_push_error( primitive_allocator_iface* allocator,
+    PROC subsystem_push_error( i_allocator* allocator,
         primitive_array<subsystem_error>& errors,
         subsystem_validation& validation,
         e_subsystem_error_kind error_kind,
@@ -277,7 +252,7 @@ namespace tyon
      */
     inline
     PROC subsystem_validate_subsystems(
-        primitive_allocator_iface* allocator,
+        i_allocator* allocator,
         primitive_span<subsystem_record> systems )
         -> subsystem_validation
     {
