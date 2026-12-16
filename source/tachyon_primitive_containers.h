@@ -70,16 +70,12 @@ struct primitive_allocator : primitive_allocator_iface
         TYON_PRIMITIVE_POSIT_BAD( alignment <= 0, "alignment must be positive" );
         TYON_PRIMITIVE_POSIT_GOOD( i_offset != nullptr, "offset out-param is null" );
         if (i_offset != nullptr) { *i_offset = -1; }
-        bool invalid_pool = (size_reserved < 0);
-        bool bad_request = (bytes < 0 || alignment <= 0 || i_offset == nullptr);
-        if (invalid_pool || bad_request) { return nullptr; }
+        /* POSITs above already trap the broken-pool and bad-request
+         * cases, so only exhaustion reaches here as a soft path. */
         isize advance = size_;
         isize remainder = advance % alignment;
-        bool pad_needed = (remainder != 0);
-        if (pad_needed) { advance = advance + (alignment - remainder); }
-        isize remaining = size_reserved - advance;
-        bool fits = (remaining >= bytes);
-        if (fits == false) { return nullptr; }
+        if (remainder != 0) { advance = advance + (alignment - remainder); }
+        if (size_reserved - advance < bytes) { return nullptr; }
         void* pointer = static_cast<void*>( memory + advance );
         size_ = advance + bytes;
         *i_offset = advance;
@@ -114,6 +110,7 @@ struct primitive_array
     isize size_reserved = 0;
     isize size_ = 0;
     /* Allocator that produced `data`, as in `pointer<T>::allocator_`
+     * (`tachyon_library.h:1977`). Null = borrowed. */
     primitive_allocator_iface* allocator_ = nullptr;
     /* Enforce RAII, as in `tyon::array` (`tachyon_containers.h:299`). */
     bool autofree = true;
@@ -186,25 +183,22 @@ struct primitive_array
      * resets to empty. Mirrors `array::cleanup`*/
     PROC cleanup() -> void
     {
-        bool owns_buffer = this->autofree;
-        if (owns_buffer)
+        if (autofree)
         {
             for (isize i_element = 0; i_element < size_; ++i_element)
             {
                 data[i_element].~T();
             }
-            bool has_block = (data != nullptr);
-            if (has_block)
+            if (data != nullptr)
             {
                 isize byte_amount = size_reserved * static_cast<isize>( sizeof( T ) );
                 /* Elements are already destroyed; scrubbing the raw
                  * storage bytes is the free-side zero invariant. */
                 std::memset( static_cast<void*>( data ), 0,
                     static_cast<usize>( byte_amount ) );
+                if (allocator_ != nullptr)
+                {   allocator_->deallocate( static_cast<void*>( data ) ); }
             }
-            bool has_allocator = (allocator_ != nullptr);
-            if (has_block && has_allocator)
-            {   allocator_->deallocate( static_cast<void*>( data ) ); }
         }
         data = nullptr;
         size_reserved = 0;
@@ -256,20 +250,16 @@ struct primitive_array
          * the comparison would already be UB. */
         constexpr isize isize_max = 0x7fffffffffffffff;
         isize item_size = static_cast<isize>( sizeof( T ) );
-        bool size_overflows = (item_size > 0)
-            && (count > (isize_max / item_size));
-        if (size_overflows) { return false; }
+        if (item_size > 0 && count > (isize_max / item_size)) { return false; }
         TYON_PRIMITIVE_POSIT_GOOD( new_allocator != nullptr,
             "change_allocation with no recorded allocator" );
         void* pointer = new_allocator->allocate_raw( count * item_size,
             static_cast<isize>( alignof( T ) ) );
-        bool storage_ok = (pointer != nullptr);
-        if (storage_ok == false) { return false; }
+        if (pointer == nullptr) { return false; }
         T* fresh_data = static_cast<T*>( pointer );
         T* old_data = data;
         isize survive_size = size_;
-        bool would_truncate = (survive_size > count);
-        if (would_truncate) { survive_size = count; }
+        if (survive_size > count) { survive_size = count; }
         for (isize i_element = 0; i_element < survive_size; ++i_element)
         {
             new( &fresh_data[i_element] ) T( static_cast<T&&>( data[i_element] ) );
@@ -283,17 +273,15 @@ struct primitive_array
             {
                 data[i_element].~T();
             }
-            bool has_old_block = (old_data != nullptr);
-            if (has_old_block)
+            if (old_data != nullptr)
             {
                 isize old_bytes = size_reserved * item_size;
                 /* Old elements are already destroyed; scrub raw bytes. */
                 std::memset( static_cast<void*>( old_data ), 0,
                     static_cast<usize>( old_bytes ) );
+                if (old_allocator != nullptr)
+                {   old_allocator->deallocate( static_cast<void*>( old_data ) ); }
             }
-            bool has_old_allocator = (old_allocator != nullptr);
-            if (has_old_block && has_old_allocator)
-            {   old_allocator->deallocate( static_cast<void*>( old_data ) ); }
         }
         data = fresh_data;
         size_reserved = count;
@@ -329,10 +317,7 @@ struct primitive_array
     PROC push_tail( const T& item ) -> bool
     {
         isize size_after_push = size_ + 1;
-        bool room = (size_after_push <= size_reserved);
-        if (room == false) { return false; }
-        bool storage_ok = (data != nullptr);
-        if (storage_ok == false) { return false; }
+        if (size_after_push > size_reserved) { return false; }
         new( &data[size_] ) T( item );
         size_ = size_after_push;
         return true;
@@ -341,10 +326,7 @@ struct primitive_array
     PROC push_tail( T&& item ) -> bool
     {
         isize size_after_push = size_ + 1;
-        bool room = (size_after_push <= size_reserved);
-        if (room == false) { return false; }
-        bool storage_ok = (data != nullptr);
-        if (storage_ok == false) { return false; }
+        if (size_after_push > size_reserved) { return false; }
         new( &data[size_] ) T( static_cast<T&&>( item ) );
         size_ = size_after_push;
         return true;

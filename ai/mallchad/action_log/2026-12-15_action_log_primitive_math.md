@@ -651,6 +651,46 @@ g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o 
 
 ---
 
+## 2026-12-16 17:39 UTC — flag-chain collapse; pointer/i_allocator primitivization assessment
+
+Flag-chain cleanup (`source/tachyon_primitive_containers.h`): named-bool
+early-return chains with no state change between checks collapsed to
+single combined conditions. `push_tail` (both overloads): `room` +
+`storage_ok` → one guard; `storage_ok` was dead (`size_reserved > 0`
+implies an allocated block). `cleanup`/grow: `has_block`/
+`has_allocator`/`has_old_*` inlined as direct conditions.
+`change_allocation_impl`: `size_overflows`/`storage_ok`/
+`would_truncate` inlined (overflow-before-multiply order preserved).
+Pool `allocate`: `invalid_pool` was dead (POSIT above already traps);
+`bad_request`/`fits`/`pad_needed` inlined.
+
+Assessment (not executed): `raw_pointer` (`tachyon_library.h:210`) is
+an excellent primitive candidate (aliases + macros only, zero
+ERROR_GUARD). `i_allocator` (`:449`) is good modulo `allocate<T>`'s
+`ERROR_GUARD` (`:458`) → `TYON_PRIMITIVE_POSIT_GOOD` swap, plus
+`allocator_info` POD moving with it. `pointer<T>` (`:1972`) is good:
+deps are `i_allocator*` + `clamp_range_i64` (primitive math) + two
+`ERROR_GUARD` derefs → POSIT; overlaps `primitive_span` except it
+carries `allocator_`, which is why fat `array` uses it as descriptor.
+
+Note: an external edit in the same session dropped a `*/` closing the
+`allocator_` field comment (`tachyon_primitive_containers.h:112`),
+commenting out the declaration; restored.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -O0 -I.`):
+
+```sh
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
 ## Date index
 
 * `2026-12-15 21:29 UTC` — primitive math consolidation probes; reflection split entry (same file).
@@ -670,3 +710,4 @@ g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o 
 * `2026-12-16 17:14 UTC` — memset/memcpy replace hand byte loops (debug-build speed).
 * `2026-12-16 17:13 UTC` — pool-time zeroing replaces per-allocation memset (blank at construction/reset only).
 * `2026-12-16 17:22 UTC` — primitive-owned allocator iface (i_allocator fat-side only); live→active; access labels deleted.
+* `2026-12-16 17:39 UTC` — flag-chain collapse in primitive containers; pointer/i_allocator primitivization assessed.
