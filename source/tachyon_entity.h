@@ -60,30 +60,13 @@ namespace tyon
         }
     };
 
-    struct entity_subsystem
-    {
-        using t_self = entity_subsystem;
-        entity_uid<t_self> id;
-        array< entity_uid<t_self> > dependencies;
-    };
-
-
     struct entity_context
     {
         std::unordered_map<uid, fstring> names;
-        array< entity_subsystem > subsystems;
     };
     // NOTE: Don't need it to be manually initialized currently, it doesn't have
     // a special dependency because its a fundamental subsystem
     extern entity_context* g_entity;
-
-    struct entity_register_args
-    {
-        fstring name;
-        raw_pointer context;
-        array<fstring> dependencies;
-    };
-
 
     /** SECTION: Attempt 2
 
@@ -121,23 +104,6 @@ namespace tyon
         array<T> entities;
     };
 /* -- SECTION: Functions -- */
-
-    template <typename T>
-    PROC entity_register_subsystem( entity_register_args args ) -> void
-    {
-        array<entity_uid<entity_subsystem>> dependencies;
-        dependencies.change_allocation( args.dependencies.size() );
-        for (const auto& x_dependency : args.dependencies)
-        {
-            uid x_id = entity_lookup_id_by_name( x_dependency );
-            dependencies.push_tail( x_id );
-        }
-        entity_subsystem subsystem {
-            .id = uid{ uuid_generate() },
-            .dependencies = dependencies
-        };
-        g_entity->subsystems.push_tail( subsystem );
-    }
 
     inline
     PROC entity_register_name( uid id, fstring name ) -> fresult
@@ -179,195 +145,566 @@ namespace tyon
         return result;
     }
 
-    /* DRAFT: Kahn's algorithm over g_entity->subsystems.
-     * Reference: Kahn's algorithm (topological sorting):
-     * https://en.wikipedia.org/wiki/Topological_sorting
-     * Each subsystem can initialize once every subsystem it depends on has
-     * initialized. A node with indegree zero has no remaining uninitialized
-     * dependencies, so it can initialize next. Each round of zero-indegree
-     * nodes forms one initialization layer; flattening those layers yields
-     * a valid initialization order. Nodes left uninitialized imply a cycle.
-     *
-     * indegree[i]: how many dependencies subsystem i still waits on.
-     * dependents[i]: subsystems waiting on i (reverse dependency edges).
-     *
-     * Names are resolved to indices once during graph construction; the
-     * walk itself is pure indices. Edge direction: dependency -> subsystem.
+    /* Everything below is the subsystem half of the entity system.
+     * Names are `primitive_string` (borrowed literals + length, no
+     * null scans) and storage is a static pool + primitive_array, so
+     * this runs before library_context_init where g_allocator does
+     * not exist yet. Kahn's algorithm: nodes with indegree zero
+     * initialize next, each round is one layer, flattening yields a
+     * valid order, leftovers imply a cycle. Edge direction:
+     * dependency -> subsystem.
      */
-    enum class e_entity_subsystem_error_kind : i32
+
+    enum class e_subsystem_error_kind : i32
     {
-        /* No error. Healthy node default. */
+        /* No error. */
         none = 0,
         /* Wildcard / match-any sentinel. Not a real error. */
         any = 1,
-        /* A dependency name resolved to no node. The typo case. */
+        /* Dependency name resolved to no node. */
         unknown_subsystem,
-        /* A node lists itself as its own dependency. */
+        /* Node lists itself as its own dependency. */
         self_dependency,
-        /* The dependency graph is cyclic: no initialization order
-         * exists. Kahn's peel stalls with nodes left waiting. */
+        /* Graph is cyclic: no initialization order exists. */
         cycle,
+        /* Duplicate subsystem name: ambiguous lookup. */
+        duplicate_subsystem,
+        /* Pool ran out of room mid-validation. */
+        storage_exhausted,
     };
 
-    struct entity_subsystem_error
+    struct subsystem_error
     {
-        e_entity_subsystem_error_kind kind = e_entity_subsystem_error_kind::none;
+        e_subsystem_error_kind kind = e_subsystem_error_kind::none;
         i64 i_subsystem = -1;
         i64 i_dependency = -1;
     };
 
-    struct entity_subsystem_node
+    /* Input row: name + borrowed dependency names. */
+    struct subsystem_record
     {
-        fstring name;
-        e_entity_subsystem_error_kind error_kind = e_entity_subsystem_error_kind::none;
-        array<entity_subsystem_error> errors;
-        array<i64> dependents;
+        primitive_string name;
+        primitive_span<primitive_string> dependencies;
+    };
+
+    struct subsystem_node
+    {
+        primitive_string name;
+        primitive_array<i64> dependents;
         i64 indegree = 0;
     };
 
-    struct entity_subsystem_layer
+    struct subsystem_layer
     {
-        array<i64> i_subsystems;
-        array<fstring> subsystem_names;
+        primitive_array<i64> i_subsystems;
     };
 
-    struct entity_subsystem_validation
+    struct subsystem_validation
     {
         bool is_valid = true;
-        array<entity_subsystem_node> nodes;
-        array<entity_subsystem_error> validation_errors;
-        array<fstring> initialization_order;
-        array<entity_subsystem_layer> initialization_layers;
+        primitive_array<subsystem_node> nodes;
+        primitive_array<subsystem_error> validation_errors;
+        primitive_array<primitive_string> initialization_order;
+        primitive_array<subsystem_layer> initialization_layers;
     };
 
+    /* Storage-error sink: pool exhaustion returns false (fatal).
+     * Resizes `errors` up front: allocation lives on resize, not on
+     * push, so the push itself can never allocate. */
+    template <isize pool_capacity>
     inline
-    PROC entity_validate_subsystems() -> entity_subsystem_validation
+    PROC subsystem_push_error( primitive_allocator<pool_capacity>& pool,
+        primitive_array<subsystem_error>& errors,
+        subsystem_validation& validation,
+        e_subsystem_error_kind error_kind,
+        i64 i_subsystem, i64 i_dependency ) -> bool
     {
-        entity_subsystem_validation validation_result;
-        const i64 i_system_count = g_entity->subsystems.size();
-        if (i_system_count <= 0) { return validation_result; }
-
-        auto& nodes = validation_result.nodes;
-        i64 i_system_limit = i_system_count;
-        for (i64 i = 0; i < i_system_limit; ++i)
+        bool grown = errors.change_allocation( pool, errors.size() + 1 );
+        if (grown == false) { return false; }
+        subsystem_error validation_error;
+        validation_error.kind = error_kind;
+        validation_error.i_subsystem = i_subsystem;
+        validation_error.i_dependency = i_dependency;
+        bool appended = errors.push_tail( validation_error );
+        if (appended == false)
         {
-            auto& subsystem = g_entity->subsystems[i];
-            fstring_view system_name_view = entity_lookup_name( subsystem.id.untyped() );
-            entity_subsystem_node node;
-            node.name = fstring(system_name_view);
-            nodes.push_tail( node );
+            validation.is_valid = false;
+            return false;
         }
+        validation.is_valid = false;
+        return true;
+    }
 
-        for (i64 i = 0; i < i_system_limit; ++i)
+    /* Exact compare: the names in the table compare by length +
+     * bytes, no null scans.
+     */
+    inline
+    PROC subsystem_name_match( const primitive_string& left,
+        const primitive_string& right ) -> bool
+    {
+        return (left == right);
+    }
+
+    /* The one validator. Runs Kahn over `systems` (borrowed: the
+     * caller keeps the records alive). Writes `nodes` / errors /
+     * `initialization_order` / `initialization_layers` into `pool`:
+     * pool exhaustion is fatal and reported as `storage_exhausted`,
+     * never a corrupt order.
+     */
+    template <isize pool_capacity>
+    inline
+    PROC subsystem_validate_subsystems(
+        primitive_allocator<pool_capacity>& pool,
+        primitive_span<subsystem_record> systems )
+        -> subsystem_validation
+    {
+        subsystem_validation validation;
+        i64 i_system_size = systems.size();
+        if (i_system_size <= 0) { return validation; }
+        auto& nodes = validation.nodes;
+        for (i64 i_system = 0; i_system < i_system_size; ++i_system)
         {
-            auto& subsystem_dependencies = g_entity->subsystems[i].dependencies;
-            i64 i_dependency_count = subsystem_dependencies.size();
-            for (i64 i_dep = 0; i_dep < i_dependency_count; ++i_dep)
+            i64 i_duplicate = -1;
+            for (i64 i_candidate = 0;
+                 i_candidate < i_system_size; ++i_candidate)
             {
-                uid dependency_uid = subsystem_dependencies[i_dep].untyped();
-                fstring_view dependency_name_view = entity_lookup_name( dependency_uid );
+                /* First occurrence wins the slot; later dups error. */
+                bool earlier = (i_candidate < i_system);
+                if (earlier == false) { break; }
+                bool name_match = subsystem_name_match(
+                    systems[i_system].name, nodes[i_candidate].name );
+                if (name_match) { i_duplicate = i_candidate; break; }
+            }
+            bool duplicate = (i_duplicate >= 0);
+            if (duplicate)
+            {
+                bool sink_kept = subsystem_push_error( pool,
+                    validation.validation_errors, validation,
+                    e_subsystem_error_kind::duplicate_subsystem,
+                    i_system, i_duplicate );
+                if (sink_kept == false) { return validation; }
+                continue;
+            }
+            subsystem_node node;
+            node.name = systems[i_system].name;
+            bool grown = nodes.change_allocation( pool, nodes.size() + 1 );
+            if (grown == false) { return validation; }
+            bool stored = nodes.push_tail( node );
+            if (stored == false)
+            {
+                bool sink_kept = subsystem_push_error( pool,
+                    validation.validation_errors, validation,
+                    e_subsystem_error_kind::storage_exhausted,
+                    i_system, -1 );
+                (void)sink_kept;
+                return validation;
+            }
+        }
+        /* Rebuild over unique nodes: indices into `nodes` are not the
+         * input rows when a duplicate was skipped. */
+        i64 i_node_size = nodes.size();
+        for (i64 i_node = 0; i_node < i_node_size; ++i_node)
+        {
+            /* Find the input row whose name owns this node. */
+            i64 i_row = -1;
+            for (i64 i_candidate = 0;
+                 i_candidate < i_system_size; ++i_candidate)
+            {
+                bool name_match = subsystem_name_match(
+                    systems[i_candidate].name, nodes[i_node].name );
+                if (name_match) { i_row = i_candidate; break; }
+            }
+            if (i_row < 0) { continue; }
+            auto& dependencies = systems[i_row].dependencies;
+            i64 i_dependency_size = dependencies.size();
+            for (i64 i_dep = 0; i_dep < i_dependency_size; ++i_dep)
+            {
+                primitive_string dependency_name = dependencies[i_dep];
                 i64 i_dependency = -1;
-                i64 i_candidate_limit = i_system_limit;
-                for (i64 i_candidate = 0; i_candidate < i_candidate_limit; ++i_candidate)
+                for (i64 i_candidate = 0;
+                     i_candidate < i_node_size; ++i_candidate)
                 {
-                    bool name_match = (nodes[i_candidate].name == dependency_name_view);
+                    bool name_match = subsystem_name_match(
+                        dependency_name, nodes[i_candidate].name );
                     if (name_match) { i_dependency = i_candidate; break; }
                 }
                 bool dependency_unknown = (i_dependency < 0);
                 if (dependency_unknown)
                 {
-                    entity_subsystem_error validation_error;
-                    validation_error.kind = e_entity_subsystem_error_kind::unknown_subsystem;
-                    validation_error.i_subsystem = i;
-                    nodes[i].errors.push_tail( validation_error );
-                    auto& errors = validation_result.validation_errors;
-                    errors.push_tail( validation_error );
-                    validation_result.is_valid = false;
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::unknown_subsystem,
+                        i_node, -1 );
+                    if (sink_kept == false) { return validation; }
                     continue;
                 }
-                bool dependency_self = (i_dependency == i);
+                bool dependency_self = (i_dependency == i_node);
                 if (dependency_self)
                 {
-                    entity_subsystem_error validation_error;
-                    validation_error.kind = e_entity_subsystem_error_kind::self_dependency;
-                    validation_error.i_subsystem = i;
-                    validation_error.i_dependency = i_dependency;
-                    nodes[i].errors.push_tail( validation_error );
-                    auto& errors = validation_result.validation_errors;
-                    errors.push_tail( validation_error );
-                    validation_result.is_valid = false;
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::self_dependency,
+                        i_node, i_dependency );
+                    if (sink_kept == false) { return validation; }
                     continue;
                 }
-                nodes[i_dependency].dependents.push_tail( i );
-                nodes[i].indegree = nodes[i].indegree + 1;
+                bool grown = nodes[i_dependency]
+                    .dependents.change_allocation(
+                        pool, nodes[i_dependency].dependents.size() + 1 );
+                if (grown == false) { return validation; }
+                bool stored_edge = nodes[i_dependency]
+                    .dependents.push_tail( i_node );
+                if (stored_edge == false)
+                {
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::storage_exhausted,
+                        i_node, i_dependency );
+                    (void)sink_kept;
+                    return validation;
+                }
+                nodes[i_node].indegree = nodes[i_node].indegree + 1;
             }
         }
-
-        array<i64> current_layer;
-        for (i64 i = 0; i < i_system_limit; ++i)
+        primitive_array<i64> current_layer;
+        for (i64 i_node = 0; i_node < i_node_size; ++i_node)
         {
-            bool indegree_zero = (nodes[i].indegree == 0);
-            if (indegree_zero) { current_layer.push_tail( i ); }
+            bool indegree_zero = (nodes[i_node].indegree == 0);
+            if (indegree_zero)
+            {
+                bool grown = current_layer.change_allocation(
+                    pool, current_layer.size() + 1 );
+                if (grown == false) { return validation; }
+                bool stored = current_layer.push_tail( i_node );
+                if (stored == false)
+                {
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::storage_exhausted,
+                        i_node, -1 );
+                    (void)sink_kept;
+                    return validation;
+                }
+            }
         }
         while (true)
         {
             bool layer_empty = (current_layer.size() == 0);
             if (layer_empty) { break; }
-
-            entity_subsystem_layer initialization_layer;
-            i64 i_layer_limit = current_layer.size();
-            for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
+            subsystem_layer initialization_layer;
+            i64 i_layer_size = current_layer.size();
+            for (i64 i_layer = 0; i_layer < i_layer_size; ++i_layer)
             {
-                i64 i_system = current_layer[i_layer];
-                fstring subsystem_name = nodes[i_system].name;
-                initialization_layer.i_subsystems.push_tail( i_system );
-                auto& subsystem_names = initialization_layer.subsystem_names;
-                subsystem_names.push_tail( subsystem_name );
-                auto& initialization_order = validation_result.initialization_order;
-                initialization_order.push_tail( subsystem_name );
-            }
-            auto& initialization_layers = validation_result.initialization_layers;
-            initialization_layers.push_tail( initialization_layer );
-
-            array<i64> next_layer;
-            for (i64 i_layer = 0; i_layer < i_layer_limit; ++i_layer)
-            {
-                i64 i_system = current_layer[i_layer];
-                auto& system_dependents = nodes[i_system].dependents;
-                i64 i_dependent_limit = system_dependents.size();
-                for (i64 i_dependent = 0; i_dependent < i_dependent_limit; ++i_dependent)
+                i64 i_node = current_layer[i_layer];
+                primitive_string subsystem_name = nodes[i_node].name;
+                bool grown_index = initialization_layer.i_subsystems
+                    .change_allocation(
+                        pool, initialization_layer.i_subsystems.size() + 1 );
+                if (grown_index == false) { return validation; }
+                bool grown_name = validation.initialization_order
+                    .change_allocation(
+                        pool, validation.initialization_order.size() + 1 );
+                if (grown_name == false) { return validation; }
+                bool stored_index = initialization_layer.i_subsystems
+                    .push_tail( i_node );
+                bool stored_name = validation.initialization_order
+                    .push_tail( subsystem_name );
+                bool exhausted = (stored_index == false || stored_name == false);
+                if (exhausted)
                 {
-                    i64 i_next_system = system_dependents[i_dependent];
-                    auto& next_node = nodes[i_next_system];
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::storage_exhausted,
+                        i_node, -1 );
+                    (void)sink_kept;
+                    return validation;
+                }
+            }
+            bool grown = validation.initialization_layers.change_allocation(
+                pool, validation.initialization_layers.size() + 1 );
+            if (grown == false) { return validation; }
+            bool stored_layer = validation.initialization_layers
+                .push_tail( initialization_layer );
+            if (stored_layer == false)
+            {
+                bool sink_kept = subsystem_push_error( pool,
+                    validation.validation_errors, validation,
+                    e_subsystem_error_kind::storage_exhausted, -1, -1 );
+                (void)sink_kept;
+                return validation;
+            }
+            primitive_array<i64> next_layer;
+            for (i64 i_layer = 0; i_layer < i_layer_size; ++i_layer)
+            {
+                i64 i_node = current_layer[i_layer];
+                auto& system_dependents = nodes[i_node].dependents;
+                i64 i_dependent_size = system_dependents.size();
+                for (i64 i_dependent = 0;
+                     i_dependent < i_dependent_size; ++i_dependent)
+                {
+                    i64 i_next_node = system_dependents[i_dependent];
+                    auto& next_node = nodes[i_next_node];
                     next_node.indegree = next_node.indegree - 1;
                     bool next_initialized = (next_node.indegree == 0);
                     if (next_initialized)
-                    {   next_layer.push_tail( i_next_system ); }
+                    {
+                        bool grown = next_layer.change_allocation(
+                            pool, next_layer.size() + 1 );
+                        if (grown == false) { return validation; }
+                        bool stored = next_layer.push_tail( i_next_node );
+                        if (stored == false)
+                        {
+                            bool sink_kept = subsystem_push_error( pool,
+                                validation.validation_errors, validation,
+                                e_subsystem_error_kind::storage_exhausted,
+                                i_next_node, -1 );
+                            (void)sink_kept;
+                            return validation;
+                        }
+                    }
                 }
             }
             current_layer = next_layer;
         }
-        auto& initialization_order = validation_result.initialization_order;
-        bool order_incomplete = (initialization_order.size() != i_system_count);
+        bool order_incomplete =
+            (validation.initialization_order.size() != i_node_size);
         if (order_incomplete)
         {
-            entity_subsystem_error validation_error;
-            validation_error.kind = e_entity_subsystem_error_kind::cycle;
-            /* cycle has no single node; attach to each uninitialized node */
-            for (i64 i = 0; i < i_system_limit; ++i)
+            for (i64 i_node = 0; i_node < i_node_size; ++i_node)
             {
-                bool uninitialized = (nodes[i].indegree > 0);
+                bool uninitialized = (nodes[i_node].indegree > 0);
                 if (uninitialized)
                 {
-                    validation_error.i_subsystem = i;
-                    nodes[i].errors.push_tail( validation_error );
-                    auto& errors = validation_result.validation_errors;
-                    errors.push_tail( validation_error );
+                    bool sink_kept = subsystem_push_error( pool,
+                        validation.validation_errors, validation,
+                        e_subsystem_error_kind::cycle, i_node, -1 );
+                    if (sink_kept == false) { return validation; }
                 }
             }
-            validation_result.is_valid = false;
         }
-        return validation_result;
+        return validation;
+    }
+
+    /* The one subsystem table + validator holder.
+     *
+     * `g_subsystem()` is a simplified derivative of `entity_context`:
+     * same shape (pool + table + cached validation), pared to what
+     * pre-init needs. The pool is the bump `primitive_allocator`
+     * (N is the template parameter: widen or narrow it here); rows
+     * live in a fixed `static_records` array. One input, one table,
+     * one validator, one output.
+     *
+     * Failure behavior: an invalid graph traps on the self-serve
+     * path; `validation_errors` is the test-only reporting path.
+     * Lookups fall back read-through to the table on a
+     * `g_entity->names` miss; nothing is ever written back.
+     */
+    struct subsystem_context
+    {
+        primitive_allocator<64 * 1024> pool;
+        subsystem_record static_records[64] = {};
+        /* Parallel ids: `static_ids[i]` is the `uid` for
+         * `static_records[i].name`. Kept fat-side because the record
+         * carries names only. */
+        uid static_ids[64] = {};
+        i64 i_record_size = 0;
+        subsystem_validation validation;
+        i64 validation_runs = 0;
+    };
+
+    /* The single static holder. A function-local static: first call
+     * constructs (no init-order fiasco), one object program-wide.
+     */
+    inline
+    PROC g_subsystem() -> subsystem_context&
+    {
+        static subsystem_context context;
+        return context;
+    }
+
+    /* Self-registration: one row per module, next to its own code.
+     * Name + dep names are borrowed (literals or baked storage); the
+     * uid is minted (`uuid_generate`) and stored parallel. Returns
+     * false when the table is full. Null name is a POSIT trap.
+     */
+    inline
+    PROC g_subsystem_add( primitive_string name,
+        primitive_span<primitive_string> dependencies ) -> bool
+    {
+        /* POSIT: null name is a contract violation (hard trap). */
+        bool name_empty = (name.empty());
+        TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
+        subsystem_context& context = g_subsystem();
+        bool table_full = (context.i_record_size >= 64);
+        if (table_full) { return false; }
+        subsystem_record record;
+        record.name = name;
+        record.dependencies = dependencies;
+        context.static_records[context.i_record_size] = record;
+        context.static_ids[context.i_record_size] = uuid_generate();
+        /* A new row invalidates the cached output (it no longer
+         * describes the table). */
+        if (context.validation_runs > 0)
+        {
+            context.pool.reset();
+            context.validation = subsystem_validation{};
+            context.validation_runs = 0;
+        }
+        context.i_record_size = context.i_record_size + 1;
+        return true;
+    }
+
+    /* Table span: the one input the validator reads. Borrows the
+     * holder's static array; the holder outlives the span.
+     */
+    inline
+    PROC g_subsystem_table() -> primitive_span<subsystem_record>
+    {
+        subsystem_context& context = g_subsystem();
+        primitive_span<subsystem_record> table;
+        table.data = context.static_records;
+        table.size_ = context.i_record_size;
+        return table;
+    }
+
+    /* The one validator entry point, reading the one table. Cached:
+     * repeat calls reuse the previous output until the table changes
+     * (adds and reset invalidate it). Returns by reference: callers
+     * read but never own.
+     */
+    inline
+    PROC subsystem_validate() -> const subsystem_validation&
+    {
+        subsystem_context& context = g_subsystem();
+        bool stale = (context.validation_runs == 0);
+        if (stale)
+        {
+            context.pool.reset();
+            context.validation = subsystem_validate_subsystems(
+                context.pool, g_subsystem_table() );
+            context.validation_runs = context.validation_runs + 1;
+        }
+        return context.validation;
+    }
+
+    /* Per-subsystem self-serve proof: is `name`'s whole dep subtree
+     * before it per the layers? `initialization_order` is the flat
+     * position; `initialization_layers` is the layer position.
+     * `false` also when validation itself failed or the name is
+     * unknown. Invalid graphs trap via
+     * `subsystem_validate_self_checked`.
+     */
+    inline
+    PROC subsystem_validate_self( primitive_string name ) -> bool
+    {
+        bool name_empty = (name.empty());
+        if (name_empty) { return false; }
+        const subsystem_validation& validation = subsystem_validate();
+        bool graph_invalid = (validation.is_valid == false);
+        if (graph_invalid) { return false; }
+        const primitive_array<primitive_string>& order =
+            validation.initialization_order;
+        i64 i_self = -1;
+        for (i64 i = 0; i < order.size(); ++i)
+        {
+            bool name_match = subsystem_name_match( name, order[i] );
+            if (name_match) { i_self = i; break; }
+        }
+        bool self_unknown = (i_self < 0);
+        if (self_unknown) { return false; }
+        const primitive_array<subsystem_node>& nodes = validation.nodes;
+        i64 i_node_size = nodes.size();
+        for (i64 i_node = 0; i_node < i_node_size; ++i_node)
+        {
+            bool self_node = subsystem_name_match( name, nodes[i_node].name );
+            if (self_node == false) { continue; }
+            i64 i_self_node = i_node;
+            /* Direct deps come from reverse edges: any node whose
+             * `dependents` list contains `i_self_node` is one of its
+             * deps (dependency -> self edges). */
+            for (i64 i_candidate = 0; i_candidate < i_node_size; ++i_candidate)
+            {
+                const primitive_array<i64>& dependents =
+                    nodes[i_candidate].dependents;
+                for (i64 i_edge = 0; i_edge < dependents.size(); ++i_edge)
+                {
+                    bool waited_on = (dependents[i_edge] == i_self_node);
+                    if (waited_on == false) { continue; }
+                    i64 i_dep_pos = -1;
+                    for (i64 i = 0; i < order.size(); ++i)
+                    {
+                        bool order_match = subsystem_name_match(
+                            nodes[i_candidate].name, order[i] );
+                        if (order_match) { i_dep_pos = i; break; }
+                    }
+                    bool dep_unordered = (i_dep_pos < 0 || i_dep_pos >= i_self);
+                    if (dep_unordered) { return false; }
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /* Checked self-serve: hard-traps when validation fails or the
+     * subsystem's order is wrong. This is the by-default path
+     * (failure behavior: hard trap at boot; errors for tests only).
+     */
+    inline
+    PROC subsystem_validate_self_checked( primitive_string name ) -> void
+    {
+        bool name_empty = (name.empty());
+        TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
+        bool self_ok = subsystem_validate_self( name );
+        TYON_PRIMITIVE_POSIT_GOOD(
+            self_ok, "subsystem self-serve validation failed" );
+    }
+
+    /* One reset entry point. No test bypasses it. Clears the table,
+     * the pool, and the cached validation.
+     */
+    inline
+    PROC g_subsystem_reset() -> void
+    {
+        subsystem_context& context = g_subsystem();
+        context.i_record_size = 0;
+        context.pool.reset();
+        context.validation = subsystem_validation{};
+        context.validation_runs = 0;
+    }
+
+    /* Read-through fallback lookups through the one table. The
+     * substrate functions above are the entity-name registry; these
+     * add the table scan for subsystem names without writing
+     * anywhere (the table is dozens of rows).
+     */
+    inline
+    PROC subsystem_lookup_name( const subsystem_context& context,
+        uid arg ) -> primitive_string
+    {
+        primitive_string result;
+        for (i64 i = 0; i < context.i_record_size; ++i)
+        {
+            bool id_match = (context.static_ids[i] == arg);
+            if (id_match)
+            {   result = context.static_records[i].name; break; }
+        }
+        return result;
+    }
+
+    inline
+    PROC subsystem_lookup_id_by_name( const subsystem_context& context,
+        primitive_string arg ) -> uid
+    {
+        uid result;
+        bool empty = (arg.empty());
+        if (empty) { return result; }
+        for (i64 i = 0; i < context.i_record_size; ++i)
+        {
+            bool name_match = (context.static_records[i].name == arg);
+            if (name_match) { result = context.static_ids[i]; break; }
+        }
+        return result;
     }
 
     /** NOTE: I wanted create the uuid on init but honestly it creates

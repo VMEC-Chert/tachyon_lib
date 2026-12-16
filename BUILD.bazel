@@ -32,7 +32,6 @@ cc_library(
         "source/tachyon_math.h",
         "source/tachyon_primitive_math.h",
         "source/tachyon_primitive_containers.h",
-        "source/tachyon_primitive_subsystems.h",
         "source/tachyon_compiler_reflection.h",
         "source/tachyon_platform_common.h",
         "source/tachyon_platform_linux.h",

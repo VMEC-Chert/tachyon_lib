@@ -162,6 +162,11 @@
 #include "tachyon_math.h"
 #include "tachyon_threading.h"
 
+/* Primitive containers join here: the monolithic include solves the
+ * dependency order. They land after primitive math (in_range_i64)
+ * and before the platform/entity includes that consume them. */
+#include "tachyon_primitive_containers.h"
+
 /** SECTION: Platform Specific Includes. */
 #include "tachyon_platform_common.h"
 
