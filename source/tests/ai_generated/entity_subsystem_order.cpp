@@ -24,52 +24,27 @@ TEST_CASE( "entity subsystem dependency ordering" )
     // windows/sdl/containers unlisted: roots with no deps.
     subsystem_reset();
 
-    /* Borrowed dep storage: primitive_string literals. Roots use a
-     * 1-element dummy array (zero-size arrays are ill-formed). */
-    static primitive_string deps_math[] = { primitive_string("dummy") };
-    static primitive_string deps_allocators[] = { primitive_string("math") };
-    static primitive_string deps_g_library[] = { primitive_string("allocators") };
-    static primitive_string deps_g_thread[] = { primitive_string("g_library") };
-    static primitive_string deps_g_logger[] = { primitive_string("g_library") };
-    static primitive_string deps_entity[] =
-        { primitive_string("g_library"), primitive_string("containers") };
-    static primitive_string deps_linux[] =
-        { primitive_string("g_logger"), primitive_string("g_library") };
-    static primitive_string deps_container[] = { primitive_string("g_logger") };
-    static primitive_string deps_assets[] =
-        { primitive_string("linux"), primitive_string("windows"),
-          primitive_string("g_library") };
-    static primitive_string deps_vulkan[] =
-        { primitive_string("linux"), primitive_string("windows"),
-          primitive_string("sdl"), primitive_string("containers"),
-          primitive_string("g_library") };
-    static primitive_string deps_windows[] = { primitive_string("dummy") };
-    static primitive_string deps_sdl[] = { primitive_string("dummy") };
-    static primitive_string deps_containers[] = { primitive_string("dummy") };
-
-    auto span_of = []( primitive_string* data, isize count ) -> primitive_span<primitive_string>
-    {
-        primitive_span<primitive_string> span;
-        span.data = data;
-        span.size_ = count;
-        return span;
-    };
-
-    /* Self-registration, one row per module. Root rows pass size 0. */
+    /* Self-registration, one row per module. Registration copies
+     * the name and dependency descriptors into the holder pool. */
     bool ok = true;
-    ok = ok && subsystem_register( primitive_string("math"), span_of( deps_math, 0 ) );
-    ok = ok && subsystem_register( primitive_string("allocators"), span_of( deps_allocators, 1 ) );
-    ok = ok && subsystem_register( primitive_string("g_library"), span_of( deps_g_library, 1 ) );
-    ok = ok && subsystem_register( primitive_string("g_thread"), span_of( deps_g_thread, 1 ) );
-    ok = ok && subsystem_register( primitive_string("g_logger"), span_of( deps_g_logger, 1 ) );
-    ok = ok && subsystem_register( primitive_string("entity"), span_of( deps_entity, 2 ) );
-    ok = ok && subsystem_register( primitive_string("linux"), span_of( deps_linux, 2 ) );
-    ok = ok && subsystem_register( primitive_string("container"), span_of( deps_container, 1 ) );
-    ok = ok && subsystem_register( primitive_string("assets"), span_of( deps_assets, 3 ) );
-    ok = ok && subsystem_register( primitive_string("vulkan"), span_of( deps_vulkan, 5 ) );
-    ok = ok && subsystem_register( primitive_string("windows"), span_of( deps_windows, 0 ) );
-    ok = ok && subsystem_register( primitive_string("sdl"), span_of( deps_sdl, 0 ) );
-    ok = ok && subsystem_register( primitive_string("containers"), span_of( deps_containers, 0 ) );
+    ok = ok && subsystem_register( "math", { } );
+    ok = ok && subsystem_register( "allocators", { "math" } );
+    ok = ok && subsystem_register( "g_library", { "allocators" } );
+    ok = ok && subsystem_register( "g_thread", { "g_library" } );
+    ok = ok && subsystem_register( "g_logger", { "g_library" } );
+    ok = ok && subsystem_register(
+        "entity", { "g_library", "containers" } );
+    ok = ok && subsystem_register(
+        "linux", { "g_logger", "g_library" } );
+    ok = ok && subsystem_register( "container", { "g_logger" } );
+    ok = ok && subsystem_register(
+        "assets", { "linux", "windows", "g_library" } );
+    ok = ok && subsystem_register(
+        "vulkan",
+        { "linux", "windows", "sdl", "containers", "g_library" } );
+    ok = ok && subsystem_register( "windows", { } );
+    ok = ok && subsystem_register( "sdl", { } );
+    ok = ok && subsystem_register( "containers", { } );
     CHECK( ok );
 
     /* One validator, one table (cached through the holder). */

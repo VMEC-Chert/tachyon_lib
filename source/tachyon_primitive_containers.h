@@ -10,6 +10,7 @@
     #include "tachyon_code_helpers.h"
     #include "tachyon_primitive_math.h"
     #include <cstring>
+    #include <initializer_list>
     // for placement new
     #include <new>
 #endif // TYON_MINI_LIBRARY
@@ -381,6 +382,51 @@ struct primitive_array
     {
     }
 
+    /* Trick: an array-reference template parameter deduces `N`
+     * from the caller's array bounds, so the length rides along
+     * with the array instead of being passed separately.
+     * Move-constructs elements into owned storage allocated
+     * through `allocator`. Mirrors fat
+     * `array(std::initializer_list<T>)` (`tachyon_containers.h:306`),
+     * minus the `g_allocator` fallback: primitive callers pass the
+     * allocator explicitly (no pre-init global exists). */
+    template <usize N>
+    CONSTRUCTOR primitive_array( i_allocator* allocator, T (&&arg)[N] )
+    {
+        bool allocated = change_allocation( allocator, static_cast<isize>( N ) );
+        TYON_PRIMITIVE_POSIT_GOOD( allocated,
+            "primitive_array array-init allocation failed" );
+
+        for (isize i_element = 0; i_element < static_cast<isize>( N ); ++i_element)
+        {
+            new( &data[i_element] ) T( static_cast<T&&>( arg[i_element] ) );
+        }
+        size_ = static_cast<isize>( N );
+    }
+
+    /* Initializer-list sibling of the array ctor above: allocates
+     * through `allocator` and copy-constructs each element (list
+     * elements are `const T`, so move-only types cannot list-init;
+     * the array ctor above moves). The result owns its storage and
+     * outlives the list. Mirrors fat `array(initializer_list)`
+     * (`tachyon_containers.h:306`). */
+    CONSTRUCTOR primitive_array( i_allocator* allocator,
+        std::initializer_list<T> arg )
+    {
+        bool allocated = change_allocation( allocator,
+            static_cast<isize>( arg.size() ) );
+        TYON_PRIMITIVE_POSIT_GOOD( allocated,
+            "primitive_array list-init allocation failed" );
+
+        isize i_element = 0;
+        for (const T& element : arg)
+        {
+            new( &data[i_element] ) T( element );
+            ++i_element;
+        }
+        size_ = static_cast<isize>( arg.size() );
+    }
+
     /* Copying is deleted: a copied descriptor would alias the same
      * pool block under two owners, and the next grow or destructor
      * would then act on storage both owners believe is theirs.
@@ -572,6 +618,27 @@ struct primitive_span
     T* data = nullptr;
     isize size_ = 0;
 
+    CONSTRUCTOR primitive_span() = default;
+
+    CONSTRUCTOR primitive_span( T* arg_data, isize arg_size )
+        : data( arg_data ), size_( arg_size )
+    {}
+
+    /* Trick: array-reference deduction (see `primitive_array`'s
+     * rvalue-array ctor) --- `N` is deduced from the array bounds,
+     * so the span borrows the array directly with no separate size
+     * argument (and no copy: `primitive_span` owns nothing). */
+    template <usize N>
+    CONSTRUCTOR primitive_span( T (&arg)[N] ) : data( arg ), size_( static_cast<isize>( N ) )
+    {}
+
+    /* No initializer_list ctor: list ctors win braced-init
+     * overload resolution, hijacking `{arg_data, arg_size}`
+     * (e.g. `{nullptr, 0}` becomes a 2-element list) and the
+     * backing array dies at end of full expression, so a stored
+     * span would dangle. Callers needing list syntax copy into
+     * owned storage themselves (see `subsystem_register`). */
+
     PROC operator[]( isize i_index ) -> T&
     {
         TYON_PRIMITIVE_POSIT_GOOD( in_range_i64( i_index, 0, size_ - 1 ),
@@ -615,17 +682,23 @@ struct primitive_string
     CONSTRUCTOR primitive_string( cstring arg ) : data( arg ), size_( 0 )
     {
         /* Count on construction so the literal keeps its length.
-         * Same loop as `subsystem_name_match` used to do. */
+         * Same loop as `subsystem_name_match` used to do.
+         * Null yields the empty string (no scan): brace-init
+         * `{nullptr, 0}` on a span can route here via the
+         * initializer-list ctor, and this must not crash. */
         i64 i_total = 0;
-        while (arg[i_total] != '\0') { i_total = i_total + 1; }
+        if (arg != nullptr)
+        {
+            while (arg[i_total] != '\0') { i_total = i_total + 1; }
+        }
 
         size_ = i_total;
     }
 
-    PROC size() const -> isize
+    constexpr PROC size() const -> isize
     {   return this->size_; }
 
-    PROC empty() const -> bool
+    constexpr PROC empty() const -> bool
     {   return (this->size_ == 0);  }
 
     PROC operator[]( isize i_index ) const -> char
@@ -651,5 +724,42 @@ struct primitive_string
     PROC operator!=( const primitive_string& rhs ) const -> bool
     {   return !(*this == rhs); }
 };
+
+/* Borrowed-text view for `fmt` call sites: pointer+length, never
+ * `%s` on `data` (not NUL-terminated). Guarded so mini/pre-init
+ * builds without fmt stay clean; this header never includes fmt
+ * itself (include it first, then the guard sees `FMT_VERSION`).
+ * Opt in explicitly with `#define TYON_PRIMITIVE_STRING_FMT_VIEW 1`
+ * before including this header. */
+#ifndef TYON_PRIMITIVE_STRING_FMT_VIEW
+#  ifdef FMT_VERSION
+#    define TYON_PRIMITIVE_STRING_FMT_VIEW 1
+#  else
+#    define TYON_PRIMITIVE_STRING_FMT_VIEW 0
+#  endif
+#endif
+
+#if (TYON_PRIMITIVE_STRING_FMT_VIEW)
+inline
+PROC primitive_string_view( primitive_string name ) -> fmt::string_view
+{
+    return fmt::string_view( name.data,
+        static_cast<std::size_t>( name.size() ) );
+}
+#endif
+
+namespace literals
+{
+
+constexpr primitive_string
+operator""_pstr( const char* arg, std::size_t size )
+{
+    (void)size;
+    return primitive_string( arg );
+}
+
+} // namespace literals
+
+using namespace literals;
 
 } // namespace tyon
