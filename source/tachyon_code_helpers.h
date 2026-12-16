@@ -157,7 +157,6 @@ struct version
 // TYON_BREAK should be valid in release builds
 #define TYON_SIGTRAP 5
 
-#if TYON_HELPER_STANDALONE
 #if (REFLECTION_COMPILER_CLANG)
     #define FORCEINLINE __attribute__((always_inline))
     #define TYON_FORCEINLINE __attribute__((always_inline))
@@ -188,7 +187,6 @@ struct version
     #define VMEC_CUDA_SHARED
     #define VMEC_CUDA_KERNEL
 #endif
-#endif // TYON_HELPER_STANDALONE
 
 #ifndef TYON_BREAK
     #define TYON_BREAK() __builtin_trap();
