@@ -22,6 +22,31 @@ namespace tyon
     FORWARD inline PROC entity_lookup_name( uid arg ) -> fstring_view;
     FORWARD inline PROC entity_lookup_id_by_name( fstring arg ) -> uid;
 
+    /* Fat-side adapter: presents a library `i_allocator` through
+     * the primitive interface, so post-init code can drive
+     * `primitive_array` storage from `g_allocator` (or any fat
+     * allocator) while pre-init code uses the bump pool directly.
+     * Lives here because `i_allocator` is complete only fat-side;
+     * the primitive header stays dependency-free. */
+    struct primitive_i_allocator_adapter : primitive_allocator_iface
+    {
+        i_allocator* owner = nullptr;
+
+        CONSTRUCTOR primitive_i_allocator_adapter() = default;
+        CONSTRUCTOR primitive_i_allocator_adapter( i_allocator* arg ) : owner( arg ) {}
+
+        PROC allocate_raw( isize bytes, isize alignment = 1 ) -> void* override
+        {
+            if (owner == nullptr) { return nullptr; }
+            return static_cast<void*>( owner->allocate_raw( bytes, alignment ) );
+        }
+        void deallocate( void* pointer ) override
+        {
+            if (owner == nullptr) { return; }
+            owner->deallocate( pointer );
+        }
+    };
+
     template <typename t_entity>
     struct entity_uid
     {
@@ -208,18 +233,17 @@ namespace tyon
         primitive_array<subsystem_layer> initialization_layers;
     };
 
-    /* Storage-error sink: pool exhaustion returns false (fatal).
-     * Resizes `errors` up front: allocation lives on resize, not on
-     * push, so the push itself can never allocate. */
-    template <isize pool_capacity>
+    /* Storage-error sink: backing-store exhaustion returns false
+     * (fatal). Reserves `errors` up front: allocation lives on
+     * reserve, not on push, so the push itself can never allocate. */
     inline
-    PROC subsystem_push_error( primitive_allocator<pool_capacity>& pool,
+    PROC subsystem_push_error( primitive_allocator_iface* allocator,
         primitive_array<subsystem_error>& errors,
         subsystem_validation& validation,
         e_subsystem_error_kind error_kind,
         i64 i_subsystem, i64 i_dependency ) -> bool
     {
-        bool grown = errors.change_allocation( pool, errors.size() + 1 );
+        bool grown = errors.change_allocation( allocator, errors.size() + 1 );
         if (grown == false) { return false; }
         subsystem_error validation_error;
         validation_error.kind = error_kind;
@@ -247,14 +271,13 @@ namespace tyon
 
     /* The one validator. Runs Kahn over `systems` (borrowed: the
      * caller keeps the records alive). Writes `nodes` / errors /
-     * `initialization_order` / `initialization_layers` into `pool`:
-     * pool exhaustion is fatal and reported as `storage_exhausted`,
-     * never a corrupt order.
+     * `initialization_order` / `initialization_layers` through
+     * `allocator`: backing-store exhaustion is fatal and reported
+     * as `storage_exhausted`, never a corrupt order.
      */
-    template <isize pool_capacity>
     inline
     PROC subsystem_validate_subsystems(
-        primitive_allocator<pool_capacity>& pool,
+        primitive_allocator_iface* allocator,
         primitive_span<subsystem_record> systems )
         -> subsystem_validation
     {
@@ -278,7 +301,7 @@ namespace tyon
             bool duplicate = (i_duplicate >= 0);
             if (duplicate)
             {
-                bool sink_kept = subsystem_push_error( pool,
+                bool sink_kept = subsystem_push_error( allocator,
                     validation.validation_errors, validation,
                     e_subsystem_error_kind::duplicate_subsystem,
                     i_system, i_duplicate );
@@ -287,12 +310,12 @@ namespace tyon
             }
             subsystem_node node;
             node.name = systems[i_system].name;
-            bool grown = nodes.change_allocation( pool, nodes.size() + 1 );
+            bool grown = nodes.change_allocation( allocator, nodes.size() + 1 );
             if (grown == false) { return validation; }
-            bool stored = nodes.push_tail( node );
+            bool stored = nodes.push_tail( static_cast<subsystem_node&&>( node ) );
             if (stored == false)
             {
-                bool sink_kept = subsystem_push_error( pool,
+                bool sink_kept = subsystem_push_error( allocator,
                     validation.validation_errors, validation,
                     e_subsystem_error_kind::storage_exhausted,
                     i_system, -1 );
@@ -331,7 +354,7 @@ namespace tyon
                 bool dependency_unknown = (i_dependency < 0);
                 if (dependency_unknown)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::unknown_subsystem,
                         i_node, -1 );
@@ -341,7 +364,7 @@ namespace tyon
                 bool dependency_self = (i_dependency == i_node);
                 if (dependency_self)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::self_dependency,
                         i_node, i_dependency );
@@ -350,13 +373,13 @@ namespace tyon
                 }
                 bool grown = nodes[i_dependency]
                     .dependents.change_allocation(
-                        pool, nodes[i_dependency].dependents.size() + 1 );
+                        allocator, nodes[i_dependency].dependents.size() + 1 );
                 if (grown == false) { return validation; }
                 bool stored_edge = nodes[i_dependency]
                     .dependents.push_tail( i_node );
                 if (stored_edge == false)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::storage_exhausted,
                         i_node, i_dependency );
@@ -373,12 +396,12 @@ namespace tyon
             if (indegree_zero)
             {
                 bool grown = current_layer.change_allocation(
-                    pool, current_layer.size() + 1 );
+                    allocator, current_layer.size() + 1 );
                 if (grown == false) { return validation; }
                 bool stored = current_layer.push_tail( i_node );
                 if (stored == false)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::storage_exhausted,
                         i_node, -1 );
@@ -399,11 +422,11 @@ namespace tyon
                 primitive_string subsystem_name = nodes[i_node].name;
                 bool grown_index = initialization_layer.i_subsystems
                     .change_allocation(
-                        pool, initialization_layer.i_subsystems.size() + 1 );
+                        allocator, initialization_layer.i_subsystems.size() + 1 );
                 if (grown_index == false) { return validation; }
                 bool grown_name = validation.initialization_order
                     .change_allocation(
-                        pool, validation.initialization_order.size() + 1 );
+                        allocator, validation.initialization_order.size() + 1 );
                 if (grown_name == false) { return validation; }
                 bool stored_index = initialization_layer.i_subsystems
                     .push_tail( i_node );
@@ -412,7 +435,7 @@ namespace tyon
                 bool exhausted = (stored_index == false || stored_name == false);
                 if (exhausted)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::storage_exhausted,
                         i_node, -1 );
@@ -421,13 +444,13 @@ namespace tyon
                 }
             }
             bool grown = validation.initialization_layers.change_allocation(
-                pool, validation.initialization_layers.size() + 1 );
+                allocator, validation.initialization_layers.size() + 1 );
             if (grown == false) { return validation; }
             bool stored_layer = validation.initialization_layers
-                .push_tail( initialization_layer );
+                .push_tail( static_cast<subsystem_layer&&>( initialization_layer ) );
             if (stored_layer == false)
             {
-                bool sink_kept = subsystem_push_error( pool,
+                bool sink_kept = subsystem_push_error( allocator,
                     validation.validation_errors, validation,
                     e_subsystem_error_kind::storage_exhausted, -1, -1 );
                 (void)sink_kept;
@@ -449,12 +472,12 @@ namespace tyon
                     if (next_initialized)
                     {
                         bool grown = next_layer.change_allocation(
-                            pool, next_layer.size() + 1 );
+                            allocator, next_layer.size() + 1 );
                         if (grown == false) { return validation; }
                         bool stored = next_layer.push_tail( i_next_node );
                         if (stored == false)
                         {
-                            bool sink_kept = subsystem_push_error( pool,
+                            bool sink_kept = subsystem_push_error( allocator,
                                 validation.validation_errors, validation,
                                 e_subsystem_error_kind::storage_exhausted,
                                 i_next_node, -1 );
@@ -464,7 +487,7 @@ namespace tyon
                     }
                 }
             }
-            current_layer = next_layer;
+            current_layer = static_cast<primitive_array<i64>&&>( next_layer );
         }
         bool order_incomplete =
             (validation.initialization_order.size() != i_node_size);
@@ -475,7 +498,7 @@ namespace tyon
                 bool uninitialized = (nodes[i_node].indegree > 0);
                 if (uninitialized)
                 {
-                    bool sink_kept = subsystem_push_error( pool,
+                    bool sink_kept = subsystem_push_error( allocator,
                         validation.validation_errors, validation,
                         e_subsystem_error_kind::cycle, i_node, -1 );
                     if (sink_kept == false) { return validation; }
@@ -489,8 +512,9 @@ namespace tyon
      *
      * `g_subsystem()` is a simplified derivative of `entity_context`:
      * same shape (pool + table + cached validation), pared to what
-     * pre-init needs. The pool is the bump `primitive_allocator`
-     * (N is the template parameter: widen or narrow it here); rows
+     * pre-init needs. The pool is a `primitive_allocator`
+     * (bump pool implementing the primitive allocator interface;
+     * N is the template parameter: widen or narrow it here); rows
      * live in a fixed `static_records` array. One input, one table,
      * one validator, one output.
      *
@@ -543,11 +567,15 @@ namespace tyon
         context.static_records[context.i_record_size] = record;
         context.static_ids[context.i_record_size] = uuid_generate();
         /* A new row invalidates the cached output (it no longer
-         * describes the table). */
+         * describes the table). Release the cached blocks while the
+         * pool still backs them, then reset the pool. */
         if (context.validation_runs > 0)
         {
+            context.validation.nodes.change_allocation( &context.pool, 0 );
+            context.validation.validation_errors.change_allocation( &context.pool, 0 );
+            context.validation.initialization_order.change_allocation( &context.pool, 0 );
+            context.validation.initialization_layers.change_allocation( &context.pool, 0 );
             context.pool.reset();
-            context.validation = subsystem_validation{};
             context.validation_runs = 0;
         }
         context.i_record_size = context.i_record_size + 1;
@@ -579,9 +607,15 @@ namespace tyon
         bool stale = (context.validation_runs == 0);
         if (stale)
         {
+            /* Release any prior cached blocks while the pool still
+             * backs them, then reset before the fresh run. */
+            context.validation.nodes.change_allocation( &context.pool, 0 );
+            context.validation.validation_errors.change_allocation( &context.pool, 0 );
+            context.validation.initialization_order.change_allocation( &context.pool, 0 );
+            context.validation.initialization_layers.change_allocation( &context.pool, 0 );
             context.pool.reset();
             context.validation = subsystem_validate_subsystems(
-                context.pool, g_subsystem_table() );
+                &context.pool, g_subsystem_table() );
             context.validation_runs = context.validation_runs + 1;
         }
         return context.validation;
@@ -661,15 +695,18 @@ namespace tyon
     }
 
     /* One reset entry point. No test bypasses it. Clears the table,
-     * the pool, and the cached validation.
-     */
+     * the pool, and the cached validation. Releases cached blocks
+     * while the pool still backs them, then resets. */
     inline
     PROC g_subsystem_reset() -> void
     {
         subsystem_context& context = g_subsystem();
         context.i_record_size = 0;
+        context.validation.nodes.change_allocation( &context.pool, 0 );
+        context.validation.validation_errors.change_allocation( &context.pool, 0 );
+        context.validation.initialization_order.change_allocation( &context.pool, 0 );
+        context.validation.initialization_layers.change_allocation( &context.pool, 0 );
         context.pool.reset();
-        context.validation = subsystem_validation{};
         context.validation_runs = 0;
     }
 

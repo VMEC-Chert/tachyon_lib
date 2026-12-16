@@ -5,6 +5,15 @@
  * Keeps all includes in the same place and makes the include order easier and straightforward
  * This is also typically *much* faser for the compilers/linkers to deal with */
 
+/* The monolithic build is the fat build: mini-library self-includes
+ * are off here, so primitive headers compile against the full
+ * library. `TYON_MINI_LIBRARY` controls include ordering ONLY
+ * (self-includes vs this header) — it must never gate logic;
+ * behavior differences belong to the allocator/interface choice. */
+#ifndef TYON_MINI_LIBRARY
+    #define TYON_MINI_LIBRARY 0
+#endif
+
 // -- Platform Specific --
 // These have to be included before stblib or naughty macros will be bypassed by stdlib including
 // platform specific headers...

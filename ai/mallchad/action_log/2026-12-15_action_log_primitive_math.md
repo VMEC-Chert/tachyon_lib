@@ -228,6 +228,429 @@ Notes:
 
 ---
 
+## 2026-12-16 17:17 UTC — primitive containers: move-only ownership
+
+Defect: `primitive_array` copy ctor/assignment shallow-copied the storage
+descriptor, so two arrays aliased one pool block; move assignment
+overwrote live elements without destroying them and self-move emptied
+the object; `primitive_allocator` (embedded pool) was implicitly
+copyable/movable, stranding descriptors; `change_allocation`
+copy-constructed on growth, which cannot work for move-only elements.
+
+Fix (`source/tachyon_primitive_containers.h`, `source/tachyon_entity.h`):
+
+* `primitive_allocator<pool_capacity>`: copy/move ctor and assignment
+  deleted (embedded pool address is permanent for the holder's life).
+* `primitive_array<T>`: copy deleted; move ctor/assignment transfer the
+  descriptor and clear the source (moved-from is empty, defined state);
+  move assignment destroys the current live range first and is
+  self-move safe; destructor destroys the live range only — bump blocks
+  return to the pool via `primitive_allocator::reset()`, never
+  individually. `destroy_live_range()` empties but keeps capacity.
+  `push_tail(T&&)` added alongside the existing copy overload.
+* `change_allocation`: move-constructs on growth
+  (`static_cast<T&&>(data[i])`) and destroys the old live range.
+* Validator call sites now move: `nodes.push_tail(node)`,
+  `initialization_layers.push_tail(initialization_layer)`,
+  `current_layer = next_layer` — previously these relied on aliasing
+  copies.
+* Holder reset sites (`g_subsystem_add` invalidation,
+  `subsystem_validate` stale path, `g_subsystem_reset`) destroy cached
+  live ranges before `pool.reset()`; the previous
+  `validation = subsystem_validation{}` move-assign over live arrays
+  is gone.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -o own && ./own      # all ok (27 checks)
+g++ -std=c++20 -fsyntax-only -I. /tmp/opencode/primitive_copy_fail_check.cpp       # FAILS as required (deleted copy)
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody  # failures=0
+```
+
+Ownership probe covers: move-only elements growing through
+`change_allocation`, lifetime-counted elements (balance after every
+operation, self-move no-op, moved-from `push_tail` rejection),
+nested `primitive_array<primitive_array<i64>>`, `swap`. Compile-fail
+probe confirms copy ctor/assignment of both `primitive_array` and
+`primitive_allocator` are deleted. `bazel` still not installed here,
+so `bazel run ":tachyon_library_test"` was not re-run; fat-path
+coverage via `tbody6` (failures=0).
+
+---
+
+## 2026-12-16 15:52 UTC — change_allocation cleanup (grow-only)
+
+`change_allocation` (`source/tachyon_primitive_containers.h`) had a dead
+shrink path: the `count <= size_reserved` early return meant reallocating
+only ever ran with `count > size_reserved >= size_`, so the shrink clamp,
+the negative clamp on `size_`, and the `shrank` fixup could never fire.
+The destroy loop also hand-duplicated `destroy_live_range()`.
+
+Contract is now stated as grow-only reserve (bump storage cannot be
+freed; all 8 validator call sites request `size() + 1`). Rewrite deletes
+the dead clamps and the duplicate loop, reuses `destroy_live_range()`,
+preserving `size_` across the destroy via a saved `live_size`. 57 → 41
+lines. Re-verified: ownership probe 27/27, fat subsystem test
+(`tbody6`) failures=0.
+
+---
+
+## 2026-12-16 16:32 UTC — primitive containers: backend-agnostic storage
+
+Defect: `primitive_array::change_allocation` was templated on the
+concrete `primitive_allocator<pool_capacity>` and abandoned the old
+block on grow (bump leak). That assumed the backing store and made
+deallocation impossible, unlike `std::vector`/`tyon::array`
+(`tachyon_containers.h:441-448` destroys + deallocates on grow).
+
+Fix (`source/tachyon_primitive_containers.h`,
+`source/tachyon_entity.h`):
+
+* `primitive_allocator_view`: erased allocate/deallocate function
+  pointers + context — the primitive-side analogue of `i_allocator`
+  without virtuals. Adapters: `primitive_allocator_view__pool`
+  (bump pool; deallocate is a no-op, blocks return via whole-pool
+  `reset()`), `primitive_allocator_view__new` (`::operator new` /
+  `::operator delete`, alignment-aware), and fat-side
+  `primitive_allocator_view__i_allocator` in `tachyon_entity.h`
+  (wraps `i_allocator::allocate_raw`/`deallocate`).
+* `primitive_array` records its view; move/swap transfer it.
+  `change_allocation(view, count)` allocates through the passed
+  view and releases the old block through its *recorded* view on
+  grow (failed growth leaves the array untouched). New
+  `release_allocation()` destroys + deallocates + empties; the
+  destructor and move assignment call it. `destroy_live_range()`
+  stays as elements-only teardown.
+* Validator (`subsystem_validate_subsystems`,
+  `subsystem_push_error`) takes the view; the holder builds it once
+  from its pool via `primitive_allocator_view__pool`. Cache
+  teardown sites now call `release_allocation()` before
+  `pool.reset()`.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -o own && ./own                  # all ok (41 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_backend_check.cpp -Wno-c++11-compat -o be && ./be    # all ok (3 backends)
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody    # failures=0
+```
+
+Ownership probe adds: `::operator new` backend lifetime, counting
+backend proving growth releases the old block (byte size recorded),
+`release_allocation` idempotence. Backend probe runs the full Kahn
+validator over `::operator new`, an `i_allocator`-shaped fake
+(allocs == deallocs at scope exit), and the bump pool — identical
+order from all three. `bazel` still not installed here.
+
+---
+
+## 2026-12-16 15:59 UTC — change_allocation: one up-down interface per allocator
+
+Correction to the previous entry's shape: the split is per allocator
+type, not allocate-vs-free. `release_allocation()` (public free) and
+the view-only grow-only `change_allocation` are gone; the public
+interface is `change_allocation` overloads, one per allocator type,
+each resizing up or down (`0` releases).
+
+Fix (`source/tachyon_primitive_containers.h`,
+`source/tachyon_entity.h`, `source/include_tachyon_lib_core.h`):
+
+* Private `allocate_storage`/`free_storage` helpers + one private
+  `change_allocation_impl` (up/down/zero handling, old block freed
+  through its recorded hooks after the new one exists). Public
+  overloads delegate: `change_allocation(primitive_allocator<N>&,
+  count)` (bump pool) and `change_allocation(i_allocator&, count)`
+  (fat heap/stack/system). The remembered hooks stay internal
+  plumbing for destructor/move release.
+* Validator + `subsystem_push_error` template on the allocator
+  reference, threading the concrete allocator (pool in the holder)
+  straight through — no erased view at call sites. Holder teardown
+  is now `change_allocation(pool, 0)` at the three sites.
+* `TYON_MINI_LIBRARY=0` defined in the monolithic header: the
+  `i_allocator` overload/hooks are guarded to the fat build, while
+  the standalone mini build (direct primitive includes) keeps only
+  the pool overload.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca  # all ok (24 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -o own && ./own                          # all ok (mini path)
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody            # failures=0 (fat path)
+```
+
+`ca` covers: pool resize up/down/zero, counting `i_allocator`
+alloc/free balance per step, cross-backend re-homing
+(pool block grown via `i_allocator`, freed via recorded hooks),
+validator over the fat overload with all blocks freed at scope
+exit. `bazel` still not installed here.
+
+---
+
+## 2026-12-16 16:21 UTC — primitive_array: mirror tyon::array/i_allocator
+
+The hooks/view/impl stack (~8 functions for one resize, function-pointer
+table per array, no-op pool deallocate hidden in a lambda) is deleted.
+`primitive_array` now follows the fat contract exactly:
+
+* Descriptor: `data` + `size_reserved` + `size_` + recorded
+  `i_allocator* allocator_` (`pointer<T>::allocator_`,
+  `tachyon_library.h:1977`) + `autofree`. Mini build records the pool
+  through an identical-shaped slot instead (no `i_allocator` there).
+* `primitive_allocator<N>` gains `allocate_raw(bytes, alignment)` +
+  `deallocate(void*)` (pool no-op; whole-pool `reset()` reclaims), so
+  it satisfies the `i_allocator` pair (`tachyon_library.h:472,475`)
+  without inheriting. Fat builds present it via
+  `primitive_pool_allocator<N> : i_allocator` adapter.
+* Two public overloads, as fat: `change_allocation(i_allocator*,
+  count)` records + forwards; `change_allocation(count)` resizes
+  up/down/`0` through the recorded allocator. No `g_allocator`
+  fallback pre-init (null recorded allocator traps). One private
+  impl per build; old block destroyed/deallocated through its
+  producing allocator (captured before recording — fixes re-homing,
+  which fat `array` gets wrong the same way).
+* `cleanup()` mirrors `array::cleanup` (`tachyon_containers.h:708`);
+  move ctor copies descriptor + `autofree=false` on source; move
+  assign is `swap`. Validator takes `i_allocator*`; holder stores
+  the pool adapter and passes `&pool`.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca  # all ok (25 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -o own && ./own                          # all ok (mini path)
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody            # failures=0
+```
+
+`ca` covers pool-adapter resize up/down/zero, counting `i_allocator`
+balance per step, destructor frees, pool->`i_allocator` re-homing,
+validator over both backends. `bazel` still not installed here.
+
+---
+
+## 2026-12-16 16:30 UTC — mini library: include ordering only, never logic
+
+Correction: `TYON_MINI_LIBRARY` was being used for compile-time control
+flow (two parallel `primitive_array` implementations selected by `#if`:
+fat `i_allocator*` impl + mini pool-fn-ptr impl). That is the wrong tool:
+behavior selection belongs to interface/template polymorphism.
+
+Fix (`source/tachyon_primitive_containers.h`,
+`source/include_tachyon_lib_core.h`, `source/tachyon_code_helpers.h`):
+
+* Mini twin deleted wholesale (~100 lines: pool fn-ptr slot in the
+  descriptor, twin impl, twin overloads). One implementation remains:
+  recorded `i_allocator*`, pool via `primitive_pool_allocator`
+  adapter. All 10 logic `#if` sites gone; the only remaining use is
+  the self-include block in the primitive header.
+* The macro now documents its contract in both headers that define
+  it: include ordering ONLY (self-includes vs PCH), never logic.
+  Containers header declares its `tachyon_library.h` dependency
+  (complete `i_allocator`, provided first by the monolithic order).
+* Probes converted to the single PCH shape (ownership probe now
+  includes `include_tachyon_lib_core.h` on the pool adapter).
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca  # all ok (25 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own        # all ok
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody            # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 16:44 UTC — primitive allocator audit: two fixes
+
+Audit of the allocator family after the tyon::array mirror. Two real
+defects, both fixed in `source/tachyon_primitive_containers.h`:
+
+* Re-home-to-zero freed through the wrong allocator:
+  `change_allocation_impl` set `allocator_ = new_allocator` before
+  `cleanup()`, so the old block was deallocated through the new
+  backend. Cleanup now runs while `allocator_` still records the
+  producer (fat `array` captures `old_allocator` the same way,
+  `tachyon_containers.h:412,441-447`).
+* `primitive_pool_allocator::allocate_relocate` returned null
+  unconditionally. Now mirrors `memory_stack_allocator`
+  (`tachyon_library.cpp:205-233`): fresh allocation, byte copy,
+  old block abandoned to the bump. (Heap relocate remains a stub
+  upstream, `tachyon_allocators.cpp:35`.)
+
+Checked, no change: `cleanup()` skipping destroy when
+`autofree == false` matches fat (`array::cleanup` same shape;
+moved-from arrays are empty); pool pad-overflow rejects via signed
+`remaining >= bytes` (safe, fragile — left as is); `i_offset`
+out-param on `primitive_allocator::allocate` has no remaining
+callers (dead but harmless).
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok (10 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca        # all ok
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody                  # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 17:02 UTC — primitive pool: zero invariants on alloc and free
+
+`primitive_allocator` handed out bump storage without blanking it, and
+`reset()` rewound `used` without clearing, so reissued blocks and the
+inactive reserved range carried stale bytes. Placement construction
+covers live elements, but raw `allocate_raw` consumers and reserved-but-
+unconstructed slots saw garbage.
+
+Fix (`source/tachyon_primitive_containers.h`):
+
+* `allocate` zeroes the returned range (allocation-side invariant;
+  covers `allocate_raw`, the pool adapter, relocate's fresh block).
+* `reset()` zeroes the whole pool (free-side invariant for the bump
+  backend, mirroring fat `blank_all` zeroing,
+  `tachyon_library.cpp:131`). Per-block `deallocate` stays a no-op by
+  design (interface carries no block size); its comment now states
+  where the invariant lives. `primitive_array` free paths unchanged.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok (9 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok
+g++ -std=c++20 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 17:06 UTC — free-side scrubbing; reset() zeroes (corrected)
+
+First pass moved free-side zeroing off `reset()` to per-block free
+(`primitive_array::cleanup` and the grow path scrub the reserved
+range before deallocate — the allocator interface carries no block
+size, so the array is where the size is known). Owner correction:
+`reset()` should zero. Final state
+(`source/tachyon_primitive_containers.h`):
+
+* `primitive_array::cleanup()` and shrink/grow release scrub the
+  old block (`size_reserved * sizeof(T)` bytes) before
+  `deallocate` — correct for heap-backed arrays, redundant-but-
+  harmless on the pool.
+* `primitive_allocator::reset()` zeroes the whole pool and rewinds
+  (restored), with a freed-first precondition in its comment.
+  `blank_all()` forwards to it (free-everything contract).
+* Pool deallocate comment states scrubbing ownership (array on
+  free, allocate on handoff, reset on rewind).
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -I.`):
+
+```sh
+g++ -std=c++20 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok (13 checks)
+g++ -std=c++20 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok
+g++ -std=c++20 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+Zero probe covers: reset zeroes, blank_all zeroes+rewinds, cleanup
+scrubs its block without rewinding the pool. `bazel` still not
+installed here.
+
+---
+
+## 2026-12-16 17:14 UTC — memset/memcpy replace hand byte loops
+
+The five hand-rolled byte loops (pool allocate zero, pool reset zero,
+relocate copy, cleanup scrub, grow scrub) are `std::memset`/`std::memcpy`
+calls: byte-at-a-time loops are especially slow unoptimized. Scrub
+sites cast to `void*` (elements already destroyed there;
+`-Wclass-memaccess` clean). `<cstring>` added to the mini include
+block (ordering only). Semantics unchanged.
+
+Probes re-run at `-O0` (debug) since that was the complaint
+(out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -O0 -I.`):
+
+```sh
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 17:13 UTC — pool-time zeroing replaces per-allocation memset
+
+Owner correction: zeroing belongs at pool time, not per allocation.
+`primitive_allocator::allocate` no longer memsets the returned range:
+the pool is blank at construction (`memory{}`) and re-blanked wholesale
+by `reset()`, and the bump only moves forward between resets, so
+handed-out ranges are already blank. Per-allocation memset repeated
+blanking on placement-covered ranges and scaled with allocation count.
+
+Free-side array scrubbing (cleanup/grow) is unchanged — that is the
+free operation, size known there, and it covers heap-backed frees
+where no pool reset exists.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -O0 -I.`):
+
+```sh
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok (13 checks)
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 17:22 UTC — primitive-owned allocator iface; live→active; access labels deleted
+
+Three corrections:
+
+* `i_allocator` is a fat construct (`tachyon_library.h`, virtuals +
+  `raw_pointer`/`allocator_info`) and must not be named by primitive
+  headers. New `primitive_allocator_iface` (2 pure virtuals:
+  `allocate_raw`/`deallocate`) declared in
+  `tachyon_primitive_containers.h`; `primitive_allocator<N>`
+  implements it directly (adapter struct deleted, holder sites drop
+  the `.pool.` indirection). Fat allocators adapt via
+  `primitive_i_allocator_adapter` in `tachyon_entity.h`, where
+  `i_allocator` is complete. `primitive_array` records
+  `primitive_allocator_iface*`. (`allocate_relocate`/`blank_all`/
+  `allocate_raw_fast` were fat-only pure virtuals; the iface drops
+  them — relocate probing removed.)
+* `live` → `active` throughout primitive containers
+  (`destroy_live_range` → `destroy_active_range`, comments).
+* `public:`/`private:` deleted from `primitive_array` (structs are
+  public by default; the labels bracketed one impl for no benefit).
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -O0 -I.`):
+
+```sh
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok (13 checks)
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok (25 checks)
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
 ## Date index
 
 * `2026-12-15 21:29 UTC` — primitive math consolidation probes; reflection split entry (same file).
@@ -235,3 +658,15 @@ Notes:
 * `2026-12-15 22:40 UTC` — trig move: all 14 trig wrappers into primitive math (inline).
 * `2026-12-15 22:52 UTC` — primitive containers + primitive subsystem validation (pre-init Kahn).
 * `2026-12-16 02:37 UTC` — plan execution: one subsystem list (holder in `entity.h`, self-registration, self-serve, dedup).
+* `2026-12-16 17:17 UTC` — primitive containers: move-only ownership (copy deleted, move transfer, destroy/reset ordering).
+* `2026-12-16 15:52 UTC` — change_allocation: grow-only contract, dead shrink path removed.
+* `2026-12-16 16:32 UTC` — primitive containers: backend-agnostic storage (erased allocator view, release on grow/destroy).
+* `2026-12-16 15:59 UTC` — change_allocation: one up-down interface, per-allocator overloads (supersedes view/release shape).
+* `2026-12-16 16:21 UTC` — primitive_array mirrors tyon::array/i_allocator (recorded i_allocator*, two overloads, hooks deleted).
+* `2026-12-16 16:30 UTC` — mini library demoted to include-ordering only; twin impl deleted, one interface remains.
+* `2026-12-16 16:44 UTC` — primitive allocator audit: re-home-to-zero + pool allocate_relocate fixes.
+* `2026-12-16 17:02 UTC` — primitive pool zero invariants (blank on allocate, blank whole pool on reset).
+* `2026-12-16 17:06 UTC` — free-side scrubbing in array cleanup/grow; reset() zeroes (owner correction).
+* `2026-12-16 17:14 UTC` — memset/memcpy replace hand byte loops (debug-build speed).
+* `2026-12-16 17:13 UTC` — pool-time zeroing replaces per-allocation memset (blank at construction/reset only).
+* `2026-12-16 17:22 UTC` — primitive-owned allocator iface (i_allocator fat-side only); live→active; access labels deleted.
