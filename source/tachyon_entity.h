@@ -509,6 +509,15 @@ namespace tyon
         i64 i_record_size = 0;
         subsystem_validation validation;
         i64 validation_runs = 0;
+
+        PROC release_validation() -> void
+        {
+            validation.nodes.change_allocation( 0 );
+            validation.validation_errors.change_allocation( 0 );
+            validation.initialization_order.change_allocation( 0 );
+            validation.initialization_layers.change_allocation( 0 );
+            pool.reset();
+        }
     };
 
     /* The single static holder. A function-local static: first call
@@ -546,11 +555,7 @@ namespace tyon
          * pool still backs them, then reset the pool. */
         if (context.validation_runs > 0)
         {
-            context.validation.nodes.change_allocation( &context.pool, 0 );
-            context.validation.validation_errors.change_allocation( &context.pool, 0 );
-            context.validation.initialization_order.change_allocation( &context.pool, 0 );
-            context.validation.initialization_layers.change_allocation( &context.pool, 0 );
-            context.pool.reset();
+            context.release_validation();
             context.validation_runs = 0;
         }
         context.i_record_size = context.i_record_size + 1;
@@ -584,11 +589,7 @@ namespace tyon
         {
             /* Release any prior cached blocks while the pool still
              * backs them, then reset before the fresh run. */
-            context.validation.nodes.change_allocation( &context.pool, 0 );
-            context.validation.validation_errors.change_allocation( &context.pool, 0 );
-            context.validation.initialization_order.change_allocation( &context.pool, 0 );
-            context.validation.initialization_layers.change_allocation( &context.pool, 0 );
-            context.pool.reset();
+            context.release_validation();
             context.validation = subsystem_validate_subsystems(
                 &context.pool, g_subsystem_table() );
             context.validation_runs = context.validation_runs + 1;
@@ -677,11 +678,7 @@ namespace tyon
     {
         subsystem_context& context = g_subsystem();
         context.i_record_size = 0;
-        context.validation.nodes.change_allocation( &context.pool, 0 );
-        context.validation.validation_errors.change_allocation( &context.pool, 0 );
-        context.validation.initialization_order.change_allocation( &context.pool, 0 );
-        context.validation.initialization_layers.change_allocation( &context.pool, 0 );
-        context.pool.reset();
+        context.release_validation();
         context.validation_runs = 0;
     }
 

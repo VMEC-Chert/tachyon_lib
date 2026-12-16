@@ -452,38 +452,6 @@ struct array
         return true;
     }
 
-    constexpr
-    PROC change_allocation_raw( isize count ) -> bool
-    {
-        i_memory_allocator* allocator = (data.allocator ? data.allocator : g_allocator);
-        T* new_storage = allocator->allocate_raw( count * sizeof(T), alignof(T) );
-        ERROR_GUARD( new_storage != nullptr, "Allocation failed" );
-        if (data)
-        {
-            memory_copy( new_storage, data.data, std::min( size_, count ) );
-            allocator->deallocate( data );
-        }
-        if (new_storage)
-        {
-            data = new_storage;
-            size_ = count;
-            head_size = std::min( head_size, count );
-        }
-        else
-        { return false; }
-        return true;
-    }
-
-    constexpr
-    PROC FUNCTION allocate( i_memory_allocator* allocator, isize count ) -> bool
-    {
-        // TODO: BROKEN
-        data = allocator->allocate_raw( count * sizeof(T) );
-        size_ = count;
-        head_size = std::min( head_size, count );
-        return (data != nullptr);
-    }
-
     // template<typename t_allocator> constexpr
     // PROC deallocate( t_allocator* allocator ) -> bool
     // {

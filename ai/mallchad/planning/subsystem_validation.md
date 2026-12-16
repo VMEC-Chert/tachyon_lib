@@ -615,3 +615,170 @@ Implemented (2026-12-15 22:48–22:52 UTC): `primitive_allocator::allocate`
 `primitive_validate_subsystems` (Kahn). Remaining: `g_subsystem` static
 holder + lazy `g_entity` materialization (see Plan above), then delete
 the fat validator + fat input and re-point the AI test.
+
+## Plan: single-path `primitive_array` allocation (2026-12-16, owner-directed)
+
+Owner finding: `primitive_array::change_allocation` is "really dodgy,
+multiple redundant paths for the same features." Fix directive: mirror
+the original `tyon::array`'s one dynamic allocator path; the dynamic
+(`i_allocator*`) path is all that is needed. A templated allocator path
+is unnecessary.
+
+### Redundancy inventory (verified by reading + grep, 2026-12-16)
+
+All in `source/tachyon_primitive_containers.h` (primitive_array) and
+`source/tachyon_containers.h` (fat array):
+
+1. **Dead `old_allocator` parameter.** `change_allocation_impl(new,
+   old, count)` (`tachyon_primitive_containers.h:478`) receives two
+   allocator pointers but the zero branch (`:482-491`) ignores `old`
+   entirely — it calls `cleanup()`, which reads the still-recorded
+   `allocator_`. Two parameters exist to serve one branch (grow, :531);
+   the other branch silently uses a third source of truth.
+2. **Same-reservation fast path is a latent wrong-backend free.**
+   `:492-497`: when `count == size_reserved`, the impl overwrites
+   `allocator_` and returns true *without moving the block*. The data
+   still lives in the old backend's block, but the recorded allocator
+   now names the new backend. A later `cleanup()`/grow frees the old
+   block through the new backend. The counting-allocator probe
+   (`primitive_change_allocation_check.cpp:118`) exercises only the
+   same-allocator case, which is the harmless sub-case; the
+   cross-backend same-size rehome is untested and wrong. This is the
+   same bug class fixed in the earlier audit (now on the grow path).
+3. **Grow duplicates `cleanup()`.** `:519-534` re-implements
+   destroy-active-range + scrub-reserved + deallocate-through-producer
+   inline, gated by `autofree` a second time. `cleanup()` (`:434-455`)
+   does exactly this and is not reused — two copies of the owned-block
+   release protocol that can drift.
+4. **Dead helpers, zero callers** (grep-verified across the whole
+   vmec tree; `.allocate(` hits are all third-party tbb/opencl):
+   * `primitive_array::destroy_active_range()` (`:459-467`) — no
+     callers in-tree or in probes.
+   * fat `array::change_allocation_raw(count)` (`tachyon_containers.h:456`)
+     — no callers.
+   * fat `array::allocate(allocator, count)` (`tachyon_containers.h:478`,
+     self-marked `// TODO: BROKEN`) — no callers; also buggy (assigns
+     `raw_pointer` result to `pointer<T>`, no destroy of old block).
+5. **Repeated release ritual.** three sites in `tachyon_entity.h`
+   (`:549-552` in `g_subsystem_add`, `:587-590` in `subsystem_validate`,
+   `:680-683` in `g_subsystem_reset`) spell out
+   `change_allocation(&pool, 0)` ×4 + `pool.reset()` verbatim. Each
+   could be one `release()` call on `primitive_array` — and, once
+   `change_allocation(count)` exists, `release()` is exactly
+   `change_allocation(0)`, so no new public name is needed; the
+   holder just needs a private `release_validation()` helper to stop
+   the triple duplication.
+
+### Design: the one path (fat `tyon::array` shape)
+
+Fat `array` (`tachyon_containers.h:397-453`) has exactly two public
+overloads over one protocol:
+
+* `change_allocation(i_memory_allocator*, count)` — records the
+  allocator, then forwards to the count-only overload (:398-402).
+* `change_allocation(count)` — the protocol (:409-453): capture old
+  allocator; allocate fresh via (old ? old : g_allocator); on failure
+  return false with the array untouched; move-construct the surviving
+  prefix; default-construct the inactive range; destroy + deallocate
+  the old block through the old allocator.
+
+Primitive `primitive_array` keeps that exact two-overload shape (the
+count-only overload has no `g_allocator` fallback — a null recorded
+allocator traps via POSIT, per the "no fallback pre-init" decision);
+the impl is then a single function with **one** allocator source at a
+time, not three args:
+
+```
+change_allocation(i_allocator* allocator, isize count):
+    allocator_ = allocator            // record (fat :400)
+    return change_allocation(count)   // forward
+
+change_allocation(isize count):
+    POSIT(count >= 0)
+    if (count == size_reserved && data != nullptr): return true   // no-op
+    if (count == 0): cleanup(); return true                       // release
+    overflow-check(count * sizeof(T)) before multiply           // UB guard
+    POSIT(allocator_ != nullptr)
+    fresh = allocator_->allocate_raw(bytes, alignof(T)); if (!fresh) return false
+    move-construct surviving prefix into fresh
+    destroy + scrub + deallocate old block through allocator_ (producer)
+    adopt fresh block; size_reserved = count; size_ = survive; return true
+```
+
+Differences from the current impl, each tied to a finding above:
+
+* **No `old` parameter, no impl function.** The recording overload
+  saves nothing; the single protocol reads the recorded allocator.
+  Re-homing to a *different* allocator is expressed the fat way:
+  record-then-resize (`change_allocation(new_alloc, count)` records,
+  then the count path allocates through the *new* allocator and frees
+  the old block through... — note fat does this correctly: it captures
+  `old_allocator` *before* `allocator_set` (:412 vs :422) and frees
+  the old block through it (:447). The primitive recording overload
+  must preserve that ordering: capture, record, then protocol frees
+  through the captured producer. That capture is one local variable in
+  the recording overload — not a third parameter threaded through a
+  three-arg impl. (Equivalently: the count path captures
+  `producer = allocator_` at entry and the recording overload
+  overwrites `allocator_` only after the protocol runs; either order
+  is fine, but exactly one place captures, and the zero branch must
+  free through the producer — see below.)
+* **Same-size shortcut: same allocator only.** `count == size_reserved`
+  returns true only when the requested allocator is the recorded one
+  (or no allocator was requested). A cross-backend same-size "resize"
+  is a real re-home: allocate fresh, move, free old through producer.
+  This kills finding 2's wrong-backend free.
+* **`cleanup()` reused, not duplicated.** The grow path calls the one
+  release helper (destroy active + scrub reserved + deallocate through
+  producer). To reuse it, `cleanup()`'s gating splits: the
+  destroy/scrub/deallocate steps run when the array owns its block
+  (`autofree`); the descriptor reset (`data=nullptr`, sizes zero) is
+  unconditional. Grow calls the same helper after the fresh block's
+  prefix is move-constructed. One copy of the release protocol.
+  (`autofree` semantics note: today `cleanup()` skips destroy entirely
+  when `autofree == false` — correct for moved-from (data==nullptr,
+  nothing to destroy) but wrong for borrowed arrays holding live
+  elements. The collapse keeps `autofree` gating on destroy/scrub/
+  deallocate only; borrowed-element destruction remains the borrower's
+  problem, documented on the field. No behavior change for any
+  current caller — no borrowed-with-elements array exists in-tree.)
+* **No default-construct of the inactive range** stays (primitive
+  pushes construct on append; fat's `T{}` range-fill at
+  `tachyon_containers.h:434-436` is fat-only).
+* **Overflow check before multiply stays** (`:498-502`), signed
+  overflow is UB.
+* **`destroy_active_range` deleted** (finding 4). Its only plausible
+  future use (truncate without reallocating) is `change_allocation`
+  with a smaller count, which already covers it.
+* **Fat dead twins deleted:** `change_allocation_raw` and `allocate`
+  (`tachyon_containers.h:456-485`) — zero callers tree-wide, one of
+  them self-marked BROKEN. Fat `change_allocation` itself is
+  untouched (its shape is the model; its own latent
+  record-before-capture ordering at :400/:412 is pinned by the same
+  audit note but fixing fat is out of scope here — primitive impl
+  must not copy the bug).
+
+### Callers (no signature changes)
+
+* `tachyon_entity.h` validator: 11 sites, all
+  `change_allocation(allocator, size()+1)` growth or
+  `change_allocation(&pool, 0)` release — both overloads keep their
+  signatures, so zero call-site churn except the holder release
+  triplets. The three `&pool, 0` ×4 + `pool.reset()` blocks collapse
+  to one `subsystem_context::release_validation()` helper
+  (count-only `change_allocation(0)` ×4 on the four arrays + pool
+  reset), called from `g_subsystem_add` / `subsystem_validate` /
+  `g_subsystem_reset`.
+* Probes (out-of-repo, not edited): `primitive_change_allocation_check`
+  (re-home pool→fat, grow/shrink/zero, destructor), `primitive_allocator_audit_check`
+  (re-home-to-zero through OLD allocator, exhaustion leaves array
+  untouched), `primitive_zero_check` (scrub-before-free), `primitive_ownership_check`
+  (move-only growth), tbody6 (fat subsystem test). All must stay
+  green; one new probe case is added to the audit check: cross-backend
+  same-size rehome (finding 2) — allocates via new backend, frees old
+  block through old backend, values preserved.
+
+### Verification
+
+`g++ -std=c++20 -O0 -I.` probe suite + tbody6 (below). Bazel still
+absent in this environment; same caveat as all prior rounds.

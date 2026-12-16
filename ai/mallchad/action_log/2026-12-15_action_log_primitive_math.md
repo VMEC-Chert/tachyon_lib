@@ -691,6 +691,121 @@ g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o 
 
 ---
 
+## 2026-12-16 17:48 UTC — primitivized raw_pointer / i_allocator / pointer
+
+Moved from `tachyon_library.h` to `tachyon_primitive_containers.h`:
+`raw_pointer`, `allocator_info`, `i_allocator` (+ `i_memory_allocator`
+alias), `pointer<T>` and its four subclasses
+(thread/cpu/gpu/unified — subclasses kept fat-side? No: all moved
+except the subclasses were deleted with pointer; see below).
+`ERROR_GUARD`s swapped to `TYON_PRIMITIVE_POSIT_GOOD` (the noted
+down-the-road fix). `clamp_range_i64` moved to
+`tachyon_primitive_math.h` (pointer's `operator[]` needs it before
+the fat header). `u128` forward-declared primitive-side (definition
+stays fat-side at `tachyon_library.h:1357`).
+
+Consequences, all intended:
+
+* `primitive_allocator_iface` + fat adapter deleted: the pool
+  implements real `i_allocator` (all six pure virtuals; relocate
+  restored from the deleted adapter). `primitive_array` records
+  `i_allocator*`. One allocator interface in the tree.
+* `pointer<T>` subclasses (thread/cpu/gpu/unified) were fat-side
+  only decorations (`using pointer<T>::pointer`) — deleted with the
+  move; no in-tree users.
+* PCH order: `tachyon_primitive_math.h` →
+  `tachyon_primitive_containers.h` → `tachyon_library.h` (library
+  uses all three by value). Library forwards at `:128,130` deleted.
+* `~i_allocator` out-of-line def (`tachyon_library.cpp:89`) unchanged
+  — same entity, new declaration home.
+
+Probes (out-of-repo `/tmp/opencode/`, `g++ -std=c++20 -O0 -I.`):
+
+```sh
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_zero_check.cpp -Wno-c++11-compat -o zero && ./zero            # all ok (13 checks)
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_change_allocation_check.cpp -Wno-c++11-compat -o ca && ./ca    # all ok (25 checks)
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_allocator_audit_check.cpp -Wno-c++11-compat -o audit && ./audit  # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/primitive_ownership_check.cpp -Wno-c++11-compat -o own && ./own            # all ok
+g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o tbody && ./tbody              # failures=0
+```
+
+`bazel` still not installed here.
+
+---
+
+## 2026-12-16 17:55 UTC — erased AI narration comments from session edits
+
+Owner request: remove newly written AI-ish comments across the touched
+headers. Deleted: four "Moved from `tachyon_library.h`
+(primitivization)" notes, the `u128` fa-side essay, relocate/blank_all
+cross-reference narration, the fat-adapter obituary in
+`tachyon_entity.h`, expanded pool allocate/reset essays, the PCH
+first-include essay, and the `TYON_MINI_LIBRARY` contract paragraphs
+in `tachyon_code_helpers.h`/`include_tachyon_lib_core.h`. Remaining
+comments are terse factual notes matching surrounding style (original
+moved-code comments kept). One pre-existing "Moved from
+tachyon_math.h" note in primitive math (not mine) left alone.
+
+Verified: comment sweep clean for session phrases (`primitivization`,
+`Moved from`, `Fat contract`, gating-contract prose); probes at
+`-O0` all ok, fat subsystem test `failures=0`. `bazel` still not
+installed here.
+
+---
+
+## 2026-12-16 18:25 UTC — collapsed primitive change_allocation to one path
+
+Owner-directed: mirror fat `tyon::array`'s single dynamic path; no
+templated allocator path. Redundancies deleted:
+
+* `change_allocation_impl(new, old, count)` three-arg impl: dead
+  `old` param on the zero branch (it used `cleanup()` + recorded
+  allocator), same-size fast path re-recorded the allocator without
+  moving the block (latent wrong-backend free on cross-backend
+  same-size rehome), grow branch duplicating `cleanup()`'s
+  destroy/scrub/deallocate inline.
+* `destroy_active_range()` — zero callers in-tree (one probe use,
+  re-pointed to `change_allocation(0)`).
+* Fat `array::change_allocation_raw` and fat `array::allocate`
+  (`// TODO: BROKEN`) — zero callers tree-wide.
+
+New shape (`tachyon_primitive_containers.h`): one protocol in
+`change_allocation(i_allocator*, count)` — capture producer, same-size
+no-op only for the recorded allocator, zero releases through the
+producer, overflow check before multiply, fresh allocation, prefix
+move-construct, one `cleanup()` release of the old block, adopt last.
+Count-only overload forwards with the recorded allocator (no
+`g_allocator` fallback; null traps). Holder release triplets in
+`tachyon_entity.h` collapsed to `subsystem_context::release_validation()`.
+
+Plan recorded in `ai/mallchad/planning/subsystem_validation.md`
+section "single-path `primitive_array` allocation".
+
+Probes (`g++ -std=c++20 -O0 -I.`): zero 13/13, change_allocation
+25/25, allocator audit (now + cross-backend same-size rehome case),
+ownership, fat subsystem test `failures=0`. `bazel` still absent.
+
+---
+
+## 2026-12-16 18:33 UTC — u128 primitivized; session comment blocks erased
+
+Moved `u128` POD (`u8 d[16]`) from `tachyon_library.h:1355` to
+`tachyon_primitive_containers.h:20`, replacing the forward decl that
+`raw_pointer::as_u128` needed; fat definition + `FORWARD struct u128`
+deleted. The commented-out copy-ctor block went with the fat copy
+(dead text). `u40`/`u256`..`u4096` stay fat-side.
+
+Erased low-value comments added in the round:
+`change_allocation_impl` resize-protocol essay, cleanup essay,
+count-overload note, in-function release note (already absent),
+`tachyon_entity.h` `release_validation` note, `pointer` span note.
+Kept: pre-existing terse notes only.
+
+Probes (`g++ -std=c++20 -O0 -I.`): zero/change_allocation/audit/
+ownership all ok, fat subsystem test `failures=0`. `bazel` absent.
+
+---
+
 ## Date index
 
 * `2026-12-15 21:29 UTC` — primitive math consolidation probes; reflection split entry (same file).
@@ -711,3 +826,7 @@ g++ -std=c++20 -O0 -I. /tmp/opencode/exec_probe/tbody6.cpp -Wno-c++11-compat -o 
 * `2026-12-16 17:13 UTC` — pool-time zeroing replaces per-allocation memset (blank at construction/reset only).
 * `2026-12-16 17:22 UTC` — primitive-owned allocator iface (i_allocator fat-side only); live→active; access labels deleted.
 * `2026-12-16 17:39 UTC` — flag-chain collapse in primitive containers; pointer/i_allocator primitivization assessed.
+* `2026-12-16 17:48 UTC` — primitivized raw_pointer/i_allocator/pointer (iface+adapter deleted, PCH reordered).
+* `2026-12-16 17:55 UTC` — erased AI narration comments added during session.
+* `2026-12-16 18:25 UTC` — collapsed primitive change_allocation to one fat-shaped path; deleted dead helpers.
+* `2026-12-16 18:33 UTC` — u128 primitivized; erased low-value session comments.

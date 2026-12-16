@@ -17,7 +17,10 @@
 namespace tyon
 {
 
-struct u128;
+struct u128
+{
+    u8 d[16] = {};
+};
 
 struct raw_pointer
 {
@@ -168,7 +171,7 @@ struct i_allocator
 };
 using i_memory_allocator = i_allocator;
 
-/* Span-like fat pointer: carries size + producing allocator. */
+
 template <typename T>
 struct pointer
 {
@@ -429,8 +432,6 @@ struct primitive_array
         return *this;
     }
 
-    /* Destroys the active range, zeroes the reserved range, and
-     * resets to empty. Mirrors `array::cleanup`*/
     PROC cleanup() -> void
     {
         if (autofree)
@@ -442,7 +443,6 @@ struct primitive_array
             if (data != nullptr)
             {
                 isize byte_amount = size_reserved * static_cast<isize>( sizeof( T ) );
-                /* Elements destroyed; scrub raw storage. */
                 std::memset( static_cast<void*>( data ), 0,
                     static_cast<usize>( byte_amount ) );
                 if (allocator_ != nullptr)
@@ -454,111 +454,44 @@ struct primitive_array
         size_ = 0;
     }
 
-    /* Destroys the active range (0 to size_) only. Reserved capacity and the
-     * recorded allocator are kept. */
-    PROC destroy_active_range() -> void
-    {
-        if (data == nullptr) { size_ = 0; return; }
-        for (isize i_element = 0; i_element < size_; ++i_element)
-        {
-            data[i_element].~T();
-        }
-        size_ = 0;
-    }
-
-    /* The resize implementation behind the two public overloads.
-     * Allocates the fresh block through `new_allocator`, moves the
-     * surviving prefix, then destroys/deallocates the old block
-     * through `old_allocator` (the producer of the current block).
-     * The two differ only when re-homing; fat `array` captures
-     * `old_allocator` before `allocator_set` for the same reason
-     * (`tachyon_containers.h:412,422,447`). `0` releases through
-     * `old_allocator` via `cleanup`. Failed allocation returns
-     * false and leaves the array untouched. */
-    PROC change_allocation_impl( i_allocator* new_allocator,
-        i_allocator* old_allocator, isize count ) -> bool
+    PROC change_allocation( i_allocator* allocator, isize count ) -> bool
     {
         TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
+        i_allocator* producer = allocator_;
+        if (count == size_reserved && data != nullptr && allocator == producer)
+        {   return true; }
         if (count == 0)
         {
-            /* Cleanup first, while `allocator_` still records the
-             * producer of the current block; only then re-record.
-             * (Overwriting first freed the old block through the
-             * wrong allocator on re-home-to-zero.) */
             cleanup();
-            allocator_ = new_allocator;
+            allocator_ = allocator;
             return true;
         }
-        bool same_reservation = (count == size_reserved);
-        if (same_reservation)
-        {
-            allocator_ = new_allocator;
-            return true;
-        }
-        /* Overflow check runs before the multiply: after the multiply
-         * the comparison would already be UB. */
         constexpr isize isize_max = 0x7fffffffffffffff;
         isize item_size = static_cast<isize>( sizeof( T ) );
         if (item_size > 0 && count > (isize_max / item_size)) { return false; }
-        TYON_PRIMITIVE_POSIT_GOOD( new_allocator != nullptr,
-            "change_allocation with no recorded allocator" );
-        void* pointer = new_allocator->allocate_raw( count * item_size,
+        TYON_PRIMITIVE_POSIT_GOOD( allocator != nullptr,
+            "change_allocation with no allocator" );
+        void* pointer = allocator->allocate_raw( count * item_size,
             static_cast<isize>( alignof( T ) ) );
         if (pointer == nullptr) { return false; }
         T* fresh_data = static_cast<T*>( pointer );
-        T* old_data = data;
         isize survive_size = size_;
         if (survive_size > count) { survive_size = count; }
         for (isize i_element = 0; i_element < survive_size; ++i_element)
         {
             new( &fresh_data[i_element] ) T( static_cast<T&&>( data[i_element] ) );
         }
-        /* Destroy the old range, scrub it, and deallocate the old
-         * block through its producing allocator, gated by
-         * `autofree` like `cleanup`. */
-        if (autofree)
-        {
-            for (isize i_element = 0; i_element < size_; ++i_element)
-            {
-                data[i_element].~T();
-            }
-            if (old_data != nullptr)
-            {
-                isize old_bytes = size_reserved * item_size;
-                /* Old elements are already destroyed; scrub raw bytes. */
-                std::memset( static_cast<void*>( old_data ), 0,
-                    static_cast<usize>( old_bytes ) );
-                if (old_allocator != nullptr)
-                {   old_allocator->deallocate( static_cast<void*>( old_data ) ); }
-            }
-        }
+        cleanup();
         data = fresh_data;
         size_reserved = count;
         size_ = survive_size;
-        allocator_ = new_allocator;
+        allocator_ = allocator;
         return true;
     }
 
-    /* Records `allocator` and forwards, as
-     * `array::change_allocation` (`tachyon_containers.h:398-402`),
-     * except the producing allocator is saved first so the old
-     * block is released through it on re-homing. */
-    PROC change_allocation( i_allocator* allocator, isize count ) -> bool
-    {
-        i_allocator* old_allocator = allocator_;
-        return change_allocation_impl( allocator, old_allocator, count );
-    }
-
-    /* Resizes the allocation to `count` elements through the
-     * recorded allocator (up or down; `0` releases everything).
-     * No `g_allocator` fallback pre-init: a null recorded
-     * allocator traps (contract violation). Fat twin:
-     * `tyon::array::change_allocation(count)`
-     * (`tachyon_containers.h:409-453`), minus the default-construct
-     * of the inactive range (primitive pushes construct on append). */
     PROC change_allocation( isize count ) -> bool
     {
-        return change_allocation_impl( allocator_, allocator_, count );
+        return change_allocation( allocator_, count );
     }
 
     /* Append. No allocation: caller should use `change_allocation`) first.

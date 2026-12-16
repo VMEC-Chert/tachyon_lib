@@ -127,7 +127,6 @@ namespace tyon
     FORWARD struct memory_system_allocator;
     FORWARD struct null_type;
     FORWARD struct uid;
-    FORWARD struct u128;
     FORWARD struct asset;
     FORWARD struct asset_type_data;
     FORWARD struct asset_machine;
@@ -1352,16 +1351,6 @@ namespace tyon
 
     struct u40 { u8 d[5]; };
     using u64 = uint64_t;
-    struct u128
-    {
-        u8 d[16] = {};
-        // constexpr CONSTRUCTOR u128( const u128& arg ) {
-        //     d[0]  = arg.d[0]; d[1] = arg.d[1]; d[2] = arg.d[2]; d[3] = arg.d[3];
-        //     d[4]  = arg.d[4]; d[5] = arg.d[5]; d[6] = arg.d[6]; d[7] = arg.d[7];
-        //     d[8]  = arg.d[8]; d[9] = arg.d[9]; d[10] = arg.d[10]; d[11] = arg.d[11];
-        //     d[12] = arg.d[12]; d[13] = arg.d[13]; d[14] = arg.d[14]; d[15] = arg.d[15];
-        // }
-    };
     struct u256 { u64 d[4]; };
     struct u512 { u64 d[8]; };
     struct u1024 { u64 d[16]; };
