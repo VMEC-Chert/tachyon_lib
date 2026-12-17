@@ -141,6 +141,9 @@ struct allocator_info
     isize os_large_page_size {};
 };
 
+template <typename T>
+struct pointer;
+
 struct i_allocator
 {
     template <typename T> constexpr
@@ -160,6 +163,24 @@ struct i_allocator
             result = new T[count];
         }
 
+        return result;
+    }
+
+    /* Typed allocation returning `tyon::pointer<T>` (data + count +
+     * producing allocator) instead of a plain pointer. Storage is
+     * UNCONSTRUCTED: callers placement-new / assign elements
+     * themselves (borrowed descriptors, move-only payloads).
+     * Null `data` with `count > 0` means exhaustion. */
+    template <typename T>
+    PROC allocate_pointer( isize count ) -> pointer<T>
+    {
+        TYON_PRIMITIVE_POSIT_GOOD( count >= 0, "allocation count is negative" );
+        i64 size_bytes = static_cast<i64>( sizeof(T) ) * static_cast<i64>( count );
+        raw_pointer raw = allocate_raw( size_bytes, alignof(T) );
+        pointer<T> result;
+        result.data = reinterpret_cast<T*>( raw.data );
+        result.size_ = static_cast<i64>( count );
+        result.allocator_ = this;
         return result;
     }
 

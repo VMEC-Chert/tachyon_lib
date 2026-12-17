@@ -178,6 +178,7 @@ namespace tyon
     PROC platform_init() -> fresult
     {
         PROFILE_SCOPE_FUNCTION();
+        subsystem_start_guaranteed( "tachyon.linux"_pstr );
         g_linux = memory_allocate<linux_context>(1);
 
         termios new_terminal_mode {};

@@ -16,3 +16,12 @@ From mallchad's guidance (this session).
 - Incremental diffs: surgical edits, not full-file rewrites. AI code in
   `tests/ai_generated/`, not handwritten test files.
 - Document enum semantics above each entry.
+- Non-constructor initialization functions: `object_name_init( type*
+  object )` — free function, object pointer first (e.g.
+  `vulkan_mesh_init( mesh* arg )`, `library_context_init(
+  library_context* arg )`; cf. `tachyon_library.h:185` decl in
+  `tachyon_internals.h`). Exceptions noted 2026-12-17: subsystem
+  globals take no object (`platform_init()`, `command_init()`,
+  `sdl_init()`, `ui_init()`, `vulkan_init()`, `asset_machinery_init()`);
+  `thread_self_init( thread_options options )` takes options by value;
+  `render_init( render_args* args )` conforms.

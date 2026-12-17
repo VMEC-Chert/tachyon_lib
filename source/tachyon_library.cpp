@@ -564,6 +564,7 @@ namespace tyon
     asset_machinery_init()
     {
         TIME_SCOPED_FUNCTION();
+        subsystem_start_guaranteed( "tachyon.asset"_pstr );
         fpath self_directory = file_self_directory();
         g_asset = memory_allocate<asset_machine>( 1 );
         g_asset->search_paths.change_allocation( 20 );
@@ -888,8 +889,7 @@ namespace tyon
                 " been initialized but 'library_context_init' was called again" );
             TYON_BREAK();
         }
-        bool start_bad = subsystem_start_guaranteed( "tachyon.library"_pstr );
-        bool start_bad_1 = subsystem_start_guaranteed( "tachyon.subsystem"_pstr );
+        bool start_bad_library = subsystem_start_guaranteed( "tachyon.library"_pstr );
 
         g_library = arg;
         g_program_epoch = time_now();

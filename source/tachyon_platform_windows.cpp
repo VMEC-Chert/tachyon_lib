@@ -268,6 +268,7 @@ namespace tyon
         "tachyon.windows"_pstr, { "tachyon.library"_pstr, } );
     PROC platform_init() -> fresult
     {
+        subsystem_start_guaranteed( "tachyon.windows"_pstr );
 
         // SECTION: ANSI truecolor escape code and unicode block char
         // NOTE: We need this to try to make colouring and ANSI escape code stuff work on Windows cmd
