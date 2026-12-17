@@ -756,19 +756,19 @@ namespace tyon
         bool deps_fit = dep_count <= k_max_dependencies;
         if (deps_fit == false) { return false; }
 
-        pointer<primitive_string> copied_deps =
+        pointer copied_deps =
             context.deps_pool.allocate_pointer<primitive_string>( dep_count );
         if (dep_count > 0 && copied_deps.data == nullptr) { return false; }
 
-        pointer<primitive_string> copied_name =
+        pointer copied_name =
             context.deps_pool.allocate_pointer<primitive_string>( 1 );
         if (copied_name.data == nullptr) { return false; }
 
-        new( copied_name.data ) primitive_string( name );
+        *copied_name.data = name;
         isize i_dep = 0;
         for (primitive_string dep : dependencies)
         {
-            new( &copied_deps.data[i_dep] ) primitive_string( dep );
+            copied_deps.data[i_dep] = dep;
             ++i_dep;
         }
 
@@ -849,7 +849,8 @@ namespace tyon
         primitive_string name ) -> i64
     {
         const primitive_array<subsystem_node>& nodes = validation.nodes;
-        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
+        i64 i_node_limit = nodes.size();
+        for (i64 i_node = 0; i_node < i_node_limit; ++i_node)
         {
             bool name_match = subsystem_name_match( name, nodes[i_node].name );
             if (name_match) { return i_node; }
@@ -872,7 +873,8 @@ namespace tyon
         if (self_unordered) { return false; }
         const primitive_array<i64>& dependencies =
             nodes[i_self_node].dependencies;
-        for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
+        i64 i_dep_limit = dependencies.size();
+        for (i64 i_dep = 0; i_dep < i_dep_limit; ++i_dep)
         {
             i64 i_dependency = dependencies[i_dep];
             i64 i_dep_order = nodes[i_dependency].i_order;
@@ -914,7 +916,8 @@ namespace tyon
         const subsystem_context& context = g_subsystem();
         const primitive_array<i64>& dependencies =
             nodes[i_self_node].dependencies;
-        for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
+        i64 i_dep_limit = dependencies.size();
+        for (i64 i_dep = 0; i_dep < i_dep_limit; ++i_dep)
         {
             i64 i_dependency = dependencies[i_dep];
             i64 i_dep_entity = nodes[i_dependency].i_entity;
@@ -1085,7 +1088,8 @@ namespace tyon
             fmt::print( "subsystem start failed for '{}' kind={}\n",
                 result.subsystem_name, result.kind );
         }
-        for (i64 i_sub = 0; i_sub < result.subfailures.size(); ++i_sub)
+        i64 i_sub_limit = result.subfailures.size();
+        for (i64 i_sub = 0; i_sub < i_sub_limit; ++i_sub)
         {
             const subsystem_start_subfailure& subfailure =
                 result.subfailures[i_sub];
@@ -1186,7 +1190,8 @@ namespace tyon
         }
         const primitive_array<i64>& dependencies =
             nodes[i_self_node].dependencies;
-        for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
+        i64 i_dep_limit = dependencies.size();
+        for (i64 i_dep = 0; i_dep < i_dep_limit; ++i_dep)
         {
             i64 i_dependency = dependencies[i_dep];
             const subsystem_node& dep_node = nodes[i_dependency];
