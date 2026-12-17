@@ -558,6 +558,8 @@ namespace tyon
 
     // -- Asset Library --
 
+    static bool _register_subsystem_2 = subsystem_register(
+        "tachyon.asset"_pstr, { "tachyon.library"_pstr } );
     void
     asset_machinery_init()
     {
@@ -872,6 +874,8 @@ namespace tyon
         thread_recursion_guard = false;
     }
 
+    static bool _register_subsystem_1 = subsystem_register(
+        "tachyon.library"_pstr, { "tachyon.subsystem"_pstr, } );
     void
     library_context_init( library_context* arg )
     {

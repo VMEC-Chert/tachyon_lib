@@ -173,6 +173,8 @@ namespace tyon
         return result;
     }
 
+    static bool _register_subsystem_1 = subsystem_register(
+        "tachyon.linux"_pstr, { "tachyon.library"_pstr, } );
     PROC platform_init() -> fresult
     {
         PROFILE_SCOPE_FUNCTION();

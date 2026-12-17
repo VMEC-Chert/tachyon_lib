@@ -27,24 +27,24 @@ TEST_CASE( "entity subsystem dependency ordering" )
     /* Self-registration, one row per module. Registration copies
      * the name and dependency descriptors into the holder pool. */
     bool ok = true;
-    ok = ok && subsystem_register( "math", { } );
-    ok = ok && subsystem_register( "allocators", { "math" } );
-    ok = ok && subsystem_register( "g_library", { "allocators" } );
-    ok = ok && subsystem_register( "g_thread", { "g_library" } );
-    ok = ok && subsystem_register( "g_logger", { "g_library" } );
+    ok = ok && subsystem_register( "math"_pstr, { } );
+    ok = ok && subsystem_register( "allocators"_pstr, { "math"_pstr } );
+    ok = ok && subsystem_register( "g_library"_pstr, { "allocators"_pstr } );
+    ok = ok && subsystem_register( "g_thread"_pstr, { "g_library"_pstr } );
+    ok = ok && subsystem_register( "g_logger"_pstr, { "g_library"_pstr } );
     ok = ok && subsystem_register(
-        "entity", { "g_library", "containers" } );
+        "entity"_pstr, { "g_library"_pstr, "containers"_pstr } );
     ok = ok && subsystem_register(
-        "linux", { "g_logger", "g_library" } );
-    ok = ok && subsystem_register( "container", { "g_logger" } );
+        "linux"_pstr, { "g_logger"_pstr, "g_library"_pstr } );
+    ok = ok && subsystem_register( "container"_pstr, { "g_logger"_pstr } );
     ok = ok && subsystem_register(
-        "assets", { "linux", "windows", "g_library" } );
+        "assets"_pstr, { "linux"_pstr, "windows"_pstr, "g_library"_pstr } );
     ok = ok && subsystem_register(
-        "vulkan",
-        { "linux", "windows", "sdl", "containers", "g_library" } );
-    ok = ok && subsystem_register( "windows", { } );
-    ok = ok && subsystem_register( "sdl", { } );
-    ok = ok && subsystem_register( "containers", { } );
+        "vulkan"_pstr,
+        { "linux"_pstr, "windows"_pstr, "sdl"_pstr, "containers"_pstr, "g_library"_pstr } );
+    ok = ok && subsystem_register( "windows"_pstr, { } );
+    ok = ok && subsystem_register( "sdl"_pstr, { } );
+    ok = ok && subsystem_register( "containers"_pstr, { } );
     CHECK( ok );
 
     /* One validator, one table (cached through the holder). */

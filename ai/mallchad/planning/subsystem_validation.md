@@ -1650,3 +1650,78 @@ static accessor `inline PROC g_subsystem() -> subsystem_context& { static subsys
 (`tachyon_entity.h:527-531`, definition removed from `tachyon_entity.cpp`). Items above quoting `extern` (A2/B/F)
 are the subagent snapshot of `HEAD` at survey time and are kept as the verbatim record; the current code is the
 accessor. The `constinit` recommendation is moot.
+
+### Tiny real order layer list (2026-12-16, corrected)
+
+LIB + VMEC + ENG boot subsystems from call sites. Supersedes the
+earlier 7-entry LIB-only sketch. Explicit edges (`->` = depends on):
+
+```text
+library  -> (root)
+entity   -> (root)
+platform -> library
+assets   -> library, platform
+globals  -> assets
+thread   -> library
+command  -> library, thread
+sdl      -> command, thread
+ui       -> sdl
+vulkan   -> ui, sdl
+```
+
+```text
+subsystem initialization order (10 entries):
+  [0] library
+  [1] entity
+  [2] platform
+  [3] assets
+  [4] globals
+  [5] thread
+  [6] command
+  [7] sdl
+  [8] ui
+  [9] vulkan
+```
+
+```text
+layer 0: library, entity
+layer 1: platform, thread
+layer 2: assets, globals, command
+layer 3: sdl
+layer 4: ui
+layer 5: vulkan
+```
+
+Edge sources: `platform_init` inside `library_context_init` after
+allocator/logger (`tachyon_library.cpp:894-919`);
+`asset_machinery_init` after platform (`:919`); `globals_init`
+re-inits assets (`vmec_globals.cpp:73-75`); `thread_self_init` binds
+`g_root_allocator` (`tachyon_threading.cpp:38`); `command_init` after
+`thread_self_init` (`vmec_graphical.cpp:56-59`); SDL created inside
+`render_init` (`tachyon_render.cpp:48-49`); `ui_init` then SDL window
+then `vulkan_init` (`tachyon_render.cpp:126-135`). Excluded as dead:
+`graphical_init` (empty stub), `acceleron_init`/`platform_opencl_init`
+(no callers); per-object inits are not subsystems.
+
+#### Naming wart: boot driver conflated with subsystem (2026-12-16)
+
+`library_context_init` (`tachyon_library.cpp:876`) is both the `library`
+subsystem and the boot driver: it sets up `g_allocator`/`g_logger`, then
+calls `platform_init` (`:916`) and `asset_machinery_init` (`:919`).
+Edges read `platform -> library`, `assets -> library` (needs-after),
+while the call direction is the reverse (library calls platform/assets).
+Correct but unhygienic: one name, two roles. Rename candidate for later:
+split driver from subsystem (e.g. `library_boot`/`library_drive` drives,
+`library` is the row), or rename the row to the thing actually depended
+on. No action taken; noted at owner request.
+
+#### Correction (2026-12-17): register takes constexpr primitive_string
+
+`subsystem_register` previously took `(cstring, initializer_list<cstring>)`
+(runtime strings). Corrected to `(primitive_string,
+initializer_list<primitive_string>)` — `primitive_string` is constexpr
+(`tachyon_primitive_containers.h:681`), `"..."_pstr` literal at `:754`.
+Call sites use `_pstr`. Plain literals still convert via the constexpr
+`primitive_string(cstring)` ctor. Whole-program existence/dup/cycle
+validation remains runtime (validator); constexpr only guarantees the
+name value itself is compile-time.

@@ -274,12 +274,12 @@ namespace tyon
         for (i64 i_system = 0; i_system < i_system_size; ++i_system)
         {
             i64 i_duplicate = -1;
+            /* `nodes` holds only unique rows so far (duplicates were
+             * skipped), so bound by `nodes.size()`, not input rows. */
+            i64 i_node_size_so_far = nodes.size();
             for (i64 i_candidate = 0;
-                 i_candidate < i_system_size; ++i_candidate)
+                 i_candidate < i_node_size_so_far; ++i_candidate)
             {
-                /* First occurrence wins the slot; later dups error. */
-                bool earlier = (i_candidate < i_system);
-                if (earlier == false) { break; }
                 bool name_match = subsystem_name_match(
                     systems[i_system].name, nodes[i_candidate].name );
                 if (name_match) { i_duplicate = i_candidate; break; }
@@ -521,19 +521,29 @@ namespace tyon
      * Lookups fall back read-through to the table on a
      * `g_entity->names` miss; nothing is ever written back.
      */
+    /* Holder capacities: widen or narrow here only. */
+    inline constexpr i64 k_max_records = 64;
+    inline constexpr i64 k_max_dependencies = 64;
+    inline constexpr isize k_pool_bytes = 64 * 1024;
+
     struct subsystem_context
     {
-        primitive_allocator<64 * 1024> pool;
+        primitive_allocator<k_pool_bytes> pool;
         /* Owned copies of registered dependency names. Records'
          * `dependencies` spans point here. Reset only by
          * `subsystem_reset` (never by `release_validation`, which
          * resets `pool` for cached validation output). */
-        primitive_allocator<64 * 1024> deps_pool;
-        subsystem_record records[64] = {};
+        primitive_allocator<k_pool_bytes> deps_pool;
+        subsystem_record records[k_max_records] = {};
         /* Parallel ids: `ids[i]` is the `uid` for
          * `records[i].name`. Kept fat-side because the record
          * carries names only. */
-        uid ids[64] = {};
+        uid ids[k_max_records] = {};
+        /* Parallel start flags: `started[i]` is true once row
+         * `records[i]` passed its `subsystem_start` gate. Set only
+         * via `subsystem_start` (and its guaranteed twin); cleared
+         * by `subsystem_reset`. */
+        bool started[k_max_records] = {};
         i64 i_record_size = 0;
         subsystem_validation validation;
         i64 validation_runs = 0;
@@ -559,30 +569,32 @@ namespace tyon
     }
 
     /* Self-registration: one row per module, next to its own code:
-     * `subsystem_register("tachyon.vulkan", { "tachyon.library" })`.
-     * The uid is minted (`uuid_generate`) and stored parallel.
-     * Returns false when the table is full. Null/empty name is a
-     * POSIT trap.
+     * `subsystem_register("tachyon.vulkan"_pstr,
+     *                      { "tachyon.library"_pstr })`.
+     * Names are constexpr `primitive_string` views (pointer+length):
+     * literal-derived, no null scan after construction. The uid is
+     * minted (`uuid_generate`) and stored parallel. Returns false
+     * when the table is full. Empty name is a POSIT trap.
      *
      * There is deliberately no borrowed-span registration form:
      * callers cannot guarantee a dependency array is initialized or
      * outlives a static registration. This function therefore
      * copies the name and dependency descriptors into `deps_pool`
      * before storing the record. (The pointed-to characters are
-     * still borrowed string literals/storage.)
+     * still borrowed constexpr literal storage.)
      */
     inline
-    PROC subsystem_register( cstring name,
-        std::initializer_list<cstring> dependencies ) -> bool
+    PROC subsystem_register( primitive_string name,
+        std::initializer_list<primitive_string> dependencies ) -> bool
     {
-        bool name_empty = (name == nullptr || name[0] == '\0');
+        bool name_empty = name.empty();
         TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
         subsystem_context& context = g_subsystem();
-        bool table_full = (context.i_record_size >= 64);
+        bool table_full = (context.i_record_size >= k_max_records);
         if (table_full) { return false; }
 
         isize dep_count = static_cast<isize>( dependencies.size() );
-        bool deps_fit = dep_count <= 64;
+        bool deps_fit = dep_count <= k_max_dependencies;
         if (deps_fit == false) { return false; }
 
         primitive_string* copied_deps =
@@ -599,7 +611,7 @@ namespace tyon
 
         new( copied_name ) primitive_string( name );
         isize i_dep = 0;
-        for (cstring dep : dependencies)
+        for (primitive_string dep : dependencies)
         {
             new( &copied_deps[i_dep] ) primitive_string( dep );
             ++i_dep;
@@ -830,6 +842,59 @@ namespace tyon
             self_ok, "subsystem self-serve validation failed" );
     }
 
+    /* Start gate: a subsystem announces it is starting. Validates
+     * the graph + this subsystem's dep subtree
+     * (`subsystem_validate_self`), then marks the row started in
+     * the holder. Returns false (marks nothing) when the name is
+     * empty/unknown, the graph is invalid, this subsystem is out
+     * of order, or it was already started. Call at the top of
+     * each `*_init`: `bool start_ok = subsystem_start("x"_pstr);`
+     * `subsystem_start_guaranteed` is the trapping twin (prints
+     * errors + order, then traps), mirroring
+     * `subsystem_validate_self_or_trap`.
+     */
+    inline
+    PROC subsystem_start( primitive_string name ) -> bool
+    {
+        bool name_empty = (name.empty());
+        if (name_empty) { return false; }
+        bool self_ok = subsystem_validate_self( name );
+        if (self_ok == false) { return false; }
+        subsystem_context& context = g_subsystem();
+        for (i64 i_record = 0; i_record < context.i_record_size; ++i_record)
+        {
+            bool name_match = subsystem_name_match(
+                name, context.records[i_record].name );
+            if (name_match == false) { continue; }
+            bool already_started = context.started[i_record];
+            if (already_started) { return false; }
+            context.started[i_record] = true;
+            return true;
+        }
+        return false;
+    }
+
+    /* Trapping twin of `subsystem_start`: same gate + mark, but
+     * failure prints errors + initialization order, then traps.
+     * Mirrors `subsystem_validate_self_or_trap`.
+     */
+    inline
+    PROC subsystem_start_guaranteed( primitive_string name ) -> bool
+    {
+        bool name_empty = (name.empty());
+        TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
+        bool start_ok = subsystem_start( name );
+        if (start_ok == false)
+        {
+            fmt::print( "subsystem start failed for '{}'\n",
+                primitive_string_view( name ) );
+            subsystem_print_validation_order();
+        }
+        TYON_PRIMITIVE_POSIT_GOOD(
+            start_ok, "subsystem start failed" );
+        return start_ok;
+    }
+
     /* One reset entry point. No test bypasses it. Clears the table,
      * both pools (validation + copied dep names), and the cached
      * validation. Releases cached blocks while the pool still backs
@@ -838,6 +903,10 @@ namespace tyon
     PROC subsystem_reset() -> void
     {
         subsystem_context& context = g_subsystem();
+        for (i64 i_record = 0; i_record < k_max_records; ++i_record)
+        {
+            context.started[i_record] = false;
+        }
         context.i_record_size = 0;
         context.release_validation();
         context.deps_pool.reset();
