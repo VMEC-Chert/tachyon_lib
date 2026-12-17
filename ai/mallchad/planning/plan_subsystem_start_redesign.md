@@ -1,9 +1,12 @@
 # Subsystem start-gate redesign
 
-Date: 2026-12-17. Status: planning only (no code changed by this file;
-`subsystem_start` keeps current behavior until a redesign lands).
-Revised same day per owner corrections (persistent store, validity
-split, register->validate->start order, drop central driver).
+Date: 2026-12-17. Status: EXECUTED (same day). Owner decisions:
+persistent entity = merged `subsystem_entity` struct; validation =
+public `e_subsystem_validate_kind` + unified `subsystem_validate_kind`;
+result = shrunken `subsystem_start_result` kept. Option B implemented;
+Option D dropped. Revised same day per owner corrections (persistent
+store, validity split, register->validate->start order, drop central
+driver).
 
 ## Glossary
 

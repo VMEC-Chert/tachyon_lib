@@ -226,27 +226,52 @@ namespace tyon
         {   return error; }
     };
 
-    /* Input row: name + borrowed dependency names. */
-    struct subsystem_record
+    /* Persistent subsystem entity: durable per-subsystem record
+     * (name + uid + dependency names) plus runtime state (`started`,
+     * future attributes). Lives in the holder's static array and
+     * survives graph invalidation (`release_validation` only drops
+     * the disposable validation cache). The fat graph node refers
+     * back by entity index (`i_entity`). */
+    struct subsystem_entity
     {
         primitive_string name;
+        uid id;
         primitive_span<primitive_string> dependencies;
+        bool started = false;
     };
 
-    /* Fat graph node: everything the start gate needs lives here,
-     * so `validate_self`/`start` walk nodes only (no records-table
-     * re-scan). `dependencies` holds resolved node indices (unknown
-     * names omitted; already reported as errors). `started` is
-     * runtime state, written via `subsystem_start` only. */
+    /* Validation strictness (caller-selected):
+     * - `graph`: structural only (names resolve, no duplicates,
+     *   acyclic, complete order).
+     * - `self`: graph + this node's deps ordered before it.
+     * - `start_ready`: self + every direct dep started (on its
+     *   persistent entity). */
+    enum class e_subsystem_validate_kind : i32
+    {
+        /* No error. */
+        none = 0,
+        /* Wildcard / match-any sentinel. Not a real error. */
+        any = 1,
+        /* Structural graph validity only. */
+        graph,
+        /* Graph + this node's deps ordered before it. */
+        self,
+        /* Self + every direct dep started. */
+        start_ready,
+    };
+
+    /* Fat graph node: disposable graph data only (rebuilt per
+     * validation). `dependencies` holds resolved node indices
+     * (unknown names omitted; already reported as errors). Runtime
+     * state lives on the persistent entity, reached via `i_entity`. */
     struct subsystem_node
     {
         primitive_string name;
         primitive_array<i64> dependents;
         primitive_array<i64> dependencies;
         i64 indegree = 0;
-        i64 i_record = -1;
+        i64 i_entity = -1;
         i64 i_order = -1;
-        bool started = false;
     };
 
     struct subsystem_layer
@@ -312,7 +337,7 @@ namespace tyon
     inline
     PROC subsystem_validate_subsystems(
         i_allocator* allocator,
-        primitive_span<subsystem_record> systems )
+        primitive_span<subsystem_entity> systems )
         -> subsystem_validation
     {
         subsystem_validation validation;
@@ -346,7 +371,7 @@ namespace tyon
             }
             subsystem_node node;
             node.name = systems[i_system].name;
-            node.i_record = i_system;
+            node.i_entity = i_system;
             bool grown = nodes.change_allocation( allocator, nodes.size() + 1 );
             if (grown == false) { return validation; }
             bool stored = nodes.push_tail( static_cast<subsystem_node&&>( node ) );
@@ -363,12 +388,12 @@ namespace tyon
         }
         /* Rebuild over unique nodes: indices into `nodes` are not the
          * input rows when a duplicate was skipped (map via
-         * `i_record`). Resolved dependency indices land on the fat
+         * `i_entity`). Resolved dependency indices land on the fat
          * node (`dependencies`) alongside the reverse `dependents`. */
         i64 i_node_size = nodes.size();
         for (i64 i_node = 0; i_node < i_node_size; ++i_node)
         {
-            i64 i_row = nodes[i_node].i_record;
+            i64 i_row = nodes[i_node].i_entity;
             if (i_row < 0) { continue; }
             auto& dependencies = systems[i_row].dependencies;
             i64 i_dependency_size = dependencies.size();
@@ -574,7 +599,7 @@ namespace tyon
      * pre-init needs. The pool is a `primitive_allocator`
      * (bump pool implementing the primitive allocator interface;
      * N is the template parameter: widen or narrow it here); rows
-     * live in a fixed `records` array. One input, one table,
+     * live in a fixed `entities` array. One input, one table,
      * one validator, one output.
      *
      * Failure behavior: an invalid graph traps on the self-serve
@@ -590,18 +615,16 @@ namespace tyon
     struct subsystem_context
     {
         primitive_allocator<k_pool_bytes> pool;
-        /* Owned copies of registered dependency names. Records'
+        /* Owned copies of registered dependency names. Entities'
          * `dependencies` spans point here. Reset only by
          * `subsystem_reset` (never by `release_validation`, which
          * resets `pool` for cached validation output). */
         primitive_allocator<k_pool_bytes> deps_pool;
-        subsystem_record records[k_max_records] = {};
-        /* Parallel ids: `ids[i]` is the `uid` for
-         * `records[i].name`. Kept fat-side because the record
-         * carries names only. (Start state lives on the fat node:
-         * `validation.nodes[i].started`.) */
-        uid ids[k_max_records] = {};
-        i64 i_record_size = 0;
+        /* Persistent entities (name/uid/deps/started). Durable:
+         * survive `release_validation` rebuilds; cleared only by
+         * `subsystem_reset`. */
+        subsystem_entity entities[k_max_records] = {};
+        i64 i_entity_size = 0;
         subsystem_validation validation;
         i64 validation_runs = 0;
 
@@ -630,7 +653,7 @@ namespace tyon
      *                      { "tachyon.library"_pstr })`.
      * Names are constexpr `primitive_string` views (pointer+length):
      * literal-derived, no null scan after construction. The uid is
-     * minted (`uuid_generate`) and stored parallel. Returns false
+     * minted (`uuid_generate`) and stored on the entity. Returns false
      * when the table is full. Empty name is a POSIT trap.
      *
      * There is deliberately no borrowed-span registration form:
@@ -647,7 +670,7 @@ namespace tyon
         bool name_empty = name.empty();
         TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
         subsystem_context& context = g_subsystem();
-        bool table_full = (context.i_record_size >= k_max_records);
+        bool table_full = (context.i_entity_size >= k_max_records);
         if (table_full) { return false; }
 
         isize dep_count = static_cast<isize>( dependencies.size() );
@@ -674,12 +697,13 @@ namespace tyon
             ++i_dep;
         }
 
-        subsystem_record record;
-        record.name = *copied_name;
-        record.dependencies.data = copied_deps;
-        record.dependencies.size_ = dep_count;
-        context.records[context.i_record_size] = record;
-        context.ids[context.i_record_size] = uuid_generate();
+        subsystem_entity entity;
+        entity.name = *copied_name;
+        entity.id = uuid_generate();
+        entity.dependencies.data = copied_deps;
+        entity.dependencies.size_ = dep_count;
+        entity.started = false;
+        context.entities[context.i_entity_size] = entity;
         /* A new row invalidates the cached output (it no longer
          * describes the table). Release the cached blocks while the
          * pool still backs them, then reset the pool. */
@@ -688,7 +712,7 @@ namespace tyon
             context.release_validation();
             context.validation_runs = 0;
         }
-        context.i_record_size = context.i_record_size + 1;
+        context.i_entity_size = context.i_entity_size + 1;
         return true;
     }
 
@@ -696,12 +720,12 @@ namespace tyon
      * holder's static array; the holder outlives the span.
      */
     inline
-    PROC subsystem_table() -> primitive_span<subsystem_record>
+    PROC subsystem_table() -> primitive_span<subsystem_entity>
     {
         subsystem_context& context = g_subsystem();
-        primitive_span<subsystem_record> table;
-        table.data = context.records;
-        table.size_ = context.i_record_size;
+        primitive_span<subsystem_entity> table;
+        table.data = context.entities;
+        table.size_ = context.i_entity_size;
         return table;
     }
 
@@ -727,38 +751,80 @@ namespace tyon
         return context.validation;
     }
 
-    /* Per-subsystem self-serve proof: is `name`'s whole dep subtree
-     * before it per the layers? Reads the fat nodes only (resolved
-     * `dependencies` indices + `i_order`); `false` also when
-     * validation itself failed or the name is unknown. Invalid
-     * graphs trap via `subsystem_validate_self_or_trap`.
+    /* Node lookup by name over the cached validation. Returns the
+     * node index, or -1 when unknown. Index (never a pointer):
+     * pointers dangle across cache rebuilds. Caller must have run
+     * `subsystem_validate()` first (populates the cache). */
+    inline
+    PROC subsystem_find_node( const subsystem_validation& validation,
+        primitive_string name ) -> i64
+    {
+        const primitive_array<subsystem_node>& nodes = validation.nodes;
+        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
+        {
+            bool name_match = subsystem_name_match( name, nodes[i_node].name );
+            if (name_match) { return i_node; }
+        }
+        return -1;
+    }
+
+    /* Unified per-name validation at caller-selected strictness:
+     * - `graph`: graph valid (complete order exists).
+     * - `self`: graph + this node's deps ordered before it.
+     * - `start_ready`: self + every direct dep started (persistent
+     *   entity flags).
+     * `false` also when the name is empty/unknown. Partial
+     * validation (allocation failure, `i_order == -1`) never reports
+     * valid at any kind. Invalid graphs trap via
+     * `subsystem_validate_self_or_trap`.
      */
     inline
-    PROC subsystem_validate_self( primitive_string name ) -> bool
+    PROC subsystem_validate_kind( primitive_string name,
+        e_subsystem_validate_kind validate_kind ) -> bool
     {
         bool name_empty = (name.empty());
         if (name_empty) { return false; }
         const subsystem_validation& validation = subsystem_validate();
         bool graph_invalid = (validation.is_valid == false);
         if (graph_invalid) { return false; }
+        bool graph_kind = (validate_kind == e_subsystem_validate_kind::graph);
+        if (graph_kind) { return true; }
         const primitive_array<subsystem_node>& nodes = validation.nodes;
-        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
+        i64 i_self_node = subsystem_find_node( validation, name );
+        bool self_unknown = (i_self_node < 0);
+        if (self_unknown) { return false; }
+        i64 i_self_order = nodes[i_self_node].i_order;
+        bool self_unordered = (i_self_order < 0);
+        if (self_unordered) { return false; }
+        const primitive_array<i64>& dependencies =
+            nodes[i_self_node].dependencies;
+        bool start_ready_kind =
+            (validate_kind == e_subsystem_validate_kind::start_ready);
+        const subsystem_context& context = g_subsystem();
+        for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
         {
-            bool self_node = subsystem_name_match( name, nodes[i_node].name );
-            if (self_node == false) { continue; }
-            i64 i_self_order = nodes[i_node].i_order;
-            const primitive_array<i64>& dependencies =
-                nodes[i_node].dependencies;
-            for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
-            {
-                i64 i_dependency = dependencies[i_dep];
-                i64 i_dep_order = nodes[i_dependency].i_order;
-                bool dep_unordered = (i_dep_order < 0 || i_dep_order >= i_self_order);
-                if (dep_unordered) { return false; }
-            }
-            return true;
+            i64 i_dependency = dependencies[i_dep];
+            i64 i_dep_order = nodes[i_dependency].i_order;
+            bool dep_unordered = (i_dep_order < 0 || i_dep_order >= i_self_order);
+            if (dep_unordered) { return false; }
+            if (start_ready_kind == false) { continue; }
+            i64 i_dep_entity = nodes[i_dependency].i_entity;
+            bool dep_entity_valid = in_range_i64(
+                i_dep_entity, 0, context.i_entity_size - 1 );
+            if (dep_entity_valid == false) { return false; }
+            bool dep_started = context.entities[i_dep_entity].started;
+            if (dep_started == false) { return false; }
         }
-        return false;
+        return true;
+    }
+
+    /* Per-subsystem self-serve proof (`self` kind): is `name`'s
+     * whole dep subtree before it per the layers? */
+    inline
+    PROC subsystem_validate_self( primitive_string name ) -> bool
+    {
+        return subsystem_validate_kind( name,
+            e_subsystem_validate_kind::self );
     }
 
     /* Stable text name for an error kind (`"unknown"` outside the
@@ -880,20 +946,24 @@ namespace tyon
             self_ok, "subsystem self-serve validation failed" );
     }
 
-    /* Start gate: a subsystem announces it is starting. Walks the
-     * fat nodes only: graph must be valid, this node's direct deps
-     * (`dependencies` indices) must be ordered before it and
-     * started (`started`). Marks this node started on success.
-     * Returns `subsystem_start_result` (implicit `bool` is `error`:
-     * `true` = failed): on failure `kind` is the main cause (`start_failed`
-     * umbrella when the graph itself is invalid) and `subfailures`
-     * lists every blocking dependency (name + uid + kind), not just
-     * the first. Marks nothing on failure. Logs every outcome via
-     * `fmt::print` (pre-init safe: `g_logger` is null until
-     * `library_context_init`); every failure also prints the
-     * validation errors + initialization order (same dump as the
-     * guaranteed twin). Call at the top of each `*_init`: test the
-     * result directly (true means error).
+    /* Start gate: a subsystem announces it is starting. Lifecycle:
+     * `register -> validate -> start`. Delegates graph proof to
+     * `subsystem_validate_kind(..., start_ready)` (shared lookup +
+     * order check); this gate adds only the runtime fact that fact
+     * cannot know — every direct dep's persistent `started` flag —
+     * collected here as subfailures. Marks the persistent entity
+     * started on success. Returns `subsystem_start_result`
+     * (implicit `bool` is `error`: `true` = failed): main `kind`
+     * mirrors the first subfailure (umbrella `start_failed` when
+     * the graph itself is invalid); `subfailures` lists every
+     * unstarted direct dep (name + uid). Marks nothing on failure.
+     * Logs every outcome via `fmt::print` (pre-init safe:
+     * `g_logger` is null until `library_context_init`); every
+     * failure also prints the validation errors + initialization
+     * order (single dump at the failure exit below). Call at the
+     * top of each `*_init`: test the result directly (true means
+     * error). A failed start auto-errors this subsystem, failing
+     * all child dependents via their flag check.
      * `subsystem_start_guaranteed` is the trapping twin (traps
      * after the same dump), mirroring
      * `subsystem_validate_self_or_trap`.
@@ -927,15 +997,7 @@ namespace tyon
             subsystem_print_validation_order();
             return result;
         }
-        const primitive_array<subsystem_node>& nodes =
-            validation.nodes;
-        i64 i_self_node = -1;
-        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
-        {
-            bool name_match = subsystem_name_match(
-                name, nodes[i_node].name );
-            if (name_match) { i_self_node = i_node; break; }
-        }
+        i64 i_self_node = subsystem_find_node( validation, name );
         bool self_unknown = (i_self_node < 0);
         if (self_unknown)
         {
@@ -947,11 +1009,24 @@ namespace tyon
             subsystem_print_validation_order();
             return result;
         }
-        subsystem_node& self_node = context.validation.nodes[i_self_node];
-        i64 i_self_record = self_node.i_record;
-        if (in_range_i64( i_self_record, 0, context.i_record_size - 1 ))
-        {   result.subsystem_uid = context.ids[i_self_record]; }
-        bool already_started = self_node.started;
+        const primitive_array<subsystem_node>& nodes = validation.nodes;
+        i64 i_self_entity = nodes[i_self_node].i_entity;
+        bool self_entity_valid = in_range_i64(
+            i_self_entity, 0, context.i_entity_size - 1 );
+        if (self_entity_valid == false)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::start_failed;
+            fmt::print( "subsystem start failed for '{}' kind={}\n",
+                name,
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
+        subsystem_entity& self_entity =
+            context.entities[i_self_entity];
+        result.subsystem_uid = self_entity.id;
+        bool already_started = self_entity.started;
         if (already_started)
         {
             result.error = true;
@@ -962,27 +1037,42 @@ namespace tyon
             subsystem_print_validation_order();
             return result;
         }
-        i64 i_self_order = self_node.i_order;
-        bool blocked = false;
-        for (i64 i_dep = 0; i_dep < self_node.dependencies.size(); ++i_dep)
+        /* Shared graph proof (`self` kind): deps ordered before
+         * this node. False here (partial validation / unordered)
+         * fails the umbrella before the flag walk below. */
+        bool self_proven = subsystem_validate_kind( name,
+            e_subsystem_validate_kind::self );
+        if (self_proven == false)
         {
-            i64 i_dependency = self_node.dependencies[i_dep];
+            result.error = true;
+            result.kind = e_subsystem_error::start_failed;
+            fmt::print( "subsystem start failed for '{}' kind={}\n",
+                name,
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
+        const primitive_array<i64>& dependencies =
+            nodes[i_self_node].dependencies;
+        for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
+        {
+            i64 i_dependency = dependencies[i_dep];
             const subsystem_node& dep_node = nodes[i_dependency];
-            i64 i_dep_order = dep_node.i_order;
-            bool dep_unordered = (i_dep_order < 0 || i_dep_order >= i_self_order);
-            e_subsystem_error sub_kind =
-                e_subsystem_error::dependency_not_started;
-            bool dep_blocked = dep_unordered;
-            if (dep_blocked == false) { dep_blocked = (dep_node.started == false); }
+            i64 i_dep_entity = dep_node.i_entity;
+            bool dep_blocked = true;
+            uid dep_uid;
+            if (in_range_i64( i_dep_entity, 0, context.i_entity_size - 1 ))
+            {
+                dep_uid = context.entities[i_dep_entity].id;
+                dep_blocked =
+                    (context.entities[i_dep_entity].started == false);
+            }
             if (dep_blocked == false) { continue; }
-            blocked = true;
-            if (dep_unordered) { sub_kind = e_subsystem_error::start_failed; }
             subsystem_start_subfailure subfailure;
-            subfailure.kind = sub_kind;
+            subfailure.kind =
+                e_subsystem_error::dependency_not_started;
             subfailure.dependency_name = dep_node.name;
-            i64 i_dep_record = dep_node.i_record;
-            if (in_range_i64( i_dep_record, 0, context.i_record_size - 1 ))
-            {   subfailure.dependency_uid = context.ids[i_dep_record]; }
+            subfailure.dependency_uid = dep_uid;
             bool grown = result.subfailures.change_allocation(
                 &context.pool, result.subfailures.size() + 1 );
             if (grown == false)
@@ -1007,18 +1097,15 @@ namespace tyon
                 return result;
             }
         }
-        if (blocked)
+        if (result.subfailures.size() > 0)
         {
             result.error = true;
             result.kind = e_subsystem_error::start_failed;
-            if (result.subfailures.size() > 0)
-            {
-                const subsystem_start_subfailure& first_sub =
-                    result.subfailures[0];
-                result.dependency_name = first_sub.dependency_name;
-                result.dependency_uid = first_sub.dependency_uid;
-                result.kind = first_sub.kind;
-            }
+            const subsystem_start_subfailure& first_sub =
+                result.subfailures[0];
+            result.dependency_name = first_sub.dependency_name;
+            result.dependency_uid = first_sub.dependency_uid;
+            result.kind = first_sub.kind;
             fmt::print( "subsystem start failed for '{}' kind={} dependency='{}'\n",
                 name,
                 subsystem_error_name( result.kind ),
@@ -1034,7 +1121,7 @@ namespace tyon
             subsystem_print_validation_order();
             return result;
         }
-        self_node.started = true;
+        self_entity.started = true;
         result.error = false;
         result.kind = e_subsystem_error::none;
         fmt::print( "subsystem started '{}'\n",
@@ -1066,9 +1153,10 @@ namespace tyon
     PROC subsystem_reset() -> void
     {
         subsystem_context& context = g_subsystem();
-        /* Started flags live on the fat nodes; `release_validation`
-         * below drops the nodes (fresh validation starts unstarted). */
-        context.i_record_size = 0;
+        /* Entities are durable (name/uid/deps/started); clearing the
+         * size drops them wholesale. `release_validation` below only
+         * drops the disposable graph cache (entities survive it). */
+        context.i_entity_size = 0;
         context.release_validation();
         context.deps_pool.reset();
         context.validation_runs = 0;
@@ -1084,11 +1172,11 @@ namespace tyon
         uid arg ) -> primitive_string
     {
         primitive_string result;
-        for (i64 i = 0; i < context.i_record_size; ++i)
+        for (i64 i = 0; i < context.i_entity_size; ++i)
         {
-            bool id_match = (context.ids[i] == arg);
+            bool id_match = (context.entities[i].id == arg);
             if (id_match)
-            {   result = context.records[i].name; break; }
+            {   result = context.entities[i].name; break; }
         }
         return result;
     }
@@ -1100,10 +1188,10 @@ namespace tyon
         uid result;
         bool empty = (arg.empty());
         if (empty) { return result; }
-        for (i64 i = 0; i < context.i_record_size; ++i)
+        for (i64 i = 0; i < context.i_entity_size; ++i)
         {
-            bool name_match = (context.records[i].name == arg);
-            if (name_match) { result = context.ids[i]; break; }
+            bool name_match = (context.entities[i].name == arg);
+            if (name_match) { result = context.entities[i].id; break; }
         }
         return result;
     }
