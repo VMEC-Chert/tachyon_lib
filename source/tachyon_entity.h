@@ -173,6 +173,15 @@ namespace tyon
         duplicate_subsystem,
         /* Pool ran out of room mid-validation. */
         storage_exhausted,
+        /* Start gate refused: a direct dependency has not started.
+         * (Runtime start state, not a graph error; carried on
+         * `subsystem_start_result`, not `validation.errors`.) */
+        dependency_not_started,
+        /* Start gate refused: subsystem was already started. */
+        already_started,
+        /* Start gate refused (umbrella for the other start kinds
+         * when no finer cause applies). */
+        start_failed,
     };
 
     struct subsystem_error
@@ -187,6 +196,36 @@ namespace tyon
         primitive_string dependency_name;
     };
 
+    /* One sub-failure of a start attempt: which dependency blocked
+     * the start and why. Primitive-only (string + uid + kind). */
+    struct subsystem_start_subfailure
+    {
+        e_subsystem_error kind = e_subsystem_error::none;
+        primitive_string dependency_name;
+        uid dependency_uid;
+    };
+
+    /* Result of `subsystem_start`: one main failure plus an array of
+     * sub-failures (every blocking dependency, not just the first).
+     * `error` is `true` iff the start failed (`kind != none`);
+     * converts implicitly to that `bool`, so
+     * `if (subsystem_start(name)) { error }` reads directly.
+     * Success carries `error == false`, `kind == none`, no
+     * subfailures. */
+    struct subsystem_start_result
+    {
+        bool error = false;
+        e_subsystem_error kind = e_subsystem_error::none;
+        primitive_string subsystem_name;
+        uid subsystem_uid;
+        primitive_string dependency_name;
+        uid dependency_uid;
+        primitive_array<subsystem_start_subfailure> subfailures;
+
+        operator bool() const
+        {   return error; }
+    };
+
     /* Input row: name + borrowed dependency names. */
     struct subsystem_record
     {
@@ -194,11 +233,20 @@ namespace tyon
         primitive_span<primitive_string> dependencies;
     };
 
+    /* Fat graph node: everything the start gate needs lives here,
+     * so `validate_self`/`start` walk nodes only (no records-table
+     * re-scan). `dependencies` holds resolved node indices (unknown
+     * names omitted; already reported as errors). `started` is
+     * runtime state, written via `subsystem_start` only. */
     struct subsystem_node
     {
         primitive_string name;
         primitive_array<i64> dependents;
+        primitive_array<i64> dependencies;
         i64 indegree = 0;
+        i64 i_record = -1;
+        i64 i_order = -1;
+        bool started = false;
     };
 
     struct subsystem_layer
@@ -298,6 +346,7 @@ namespace tyon
             }
             subsystem_node node;
             node.name = systems[i_system].name;
+            node.i_record = i_system;
             bool grown = nodes.change_allocation( allocator, nodes.size() + 1 );
             if (grown == false) { return validation; }
             bool stored = nodes.push_tail( static_cast<subsystem_node&&>( node ) );
@@ -313,19 +362,13 @@ namespace tyon
             }
         }
         /* Rebuild over unique nodes: indices into `nodes` are not the
-         * input rows when a duplicate was skipped. */
+         * input rows when a duplicate was skipped (map via
+         * `i_record`). Resolved dependency indices land on the fat
+         * node (`dependencies`) alongside the reverse `dependents`. */
         i64 i_node_size = nodes.size();
         for (i64 i_node = 0; i_node < i_node_size; ++i_node)
         {
-            /* Find the input row whose name owns this node. */
-            i64 i_row = -1;
-            for (i64 i_candidate = 0;
-                 i_candidate < i_system_size; ++i_candidate)
-            {
-                bool name_match = subsystem_name_match(
-                    systems[i_candidate].name, nodes[i_node].name );
-                if (name_match) { i_row = i_candidate; break; }
-            }
+            i64 i_row = nodes[i_node].i_record;
             if (i_row < 0) { continue; }
             auto& dependencies = systems[i_row].dependencies;
             i64 i_dependency_size = dependencies.size();
@@ -369,6 +412,22 @@ namespace tyon
                 bool stored_edge = nodes[i_dependency]
                     .dependents.push_tail( i_node );
                 if (stored_edge == false)
+                {
+                    bool sink_kept = subsystem_push_error( allocator,
+                        validation.errors, validation,
+                        e_subsystem_error::storage_exhausted,
+                        i_node, i_dependency, nodes[i_node].name,
+                        nodes[i_dependency].name );
+                    (void)sink_kept;
+                    return validation;
+                }
+                bool grown_dep = nodes[i_node]
+                    .dependencies.change_allocation(
+                        allocator, nodes[i_node].dependencies.size() + 1 );
+                if (grown_dep == false) { return validation; }
+                bool stored_dep = nodes[i_node]
+                    .dependencies.push_tail( i_dependency );
+                if (stored_dep == false)
                 {
                     bool sink_kept = subsystem_push_error( allocator,
                         validation.errors, validation,
@@ -425,6 +484,8 @@ namespace tyon
                     .push_tail( i_node );
                 bool stored_name = validation.initialization_order
                     .push_tail( subsystem_name );
+                nodes[i_node].i_order =
+                    validation.initialization_order.size() - 1;
                 bool exhausted = (stored_index == false || stored_name == false);
                 if (exhausted)
                 {
@@ -537,13 +598,9 @@ namespace tyon
         subsystem_record records[k_max_records] = {};
         /* Parallel ids: `ids[i]` is the `uid` for
          * `records[i].name`. Kept fat-side because the record
-         * carries names only. */
+         * carries names only. (Start state lives on the fat node:
+         * `validation.nodes[i].started`.) */
         uid ids[k_max_records] = {};
-        /* Parallel start flags: `started[i]` is true once row
-         * `records[i]` passed its `subsystem_start` gate. Set only
-         * via `subsystem_start` (and its guaranteed twin); cleared
-         * by `subsystem_reset`. */
-        bool started[k_max_records] = {};
         i64 i_record_size = 0;
         subsystem_validation validation;
         i64 validation_runs = 0;
@@ -671,11 +728,10 @@ namespace tyon
     }
 
     /* Per-subsystem self-serve proof: is `name`'s whole dep subtree
-     * before it per the layers? `initialization_order` is the flat
-     * position; `initialization_layers` is the layer position.
-     * `false` also when validation itself failed or the name is
-     * unknown. Invalid graphs trap via
-     * `subsystem_validate_self_or_trap`.
+     * before it per the layers? Reads the fat nodes only (resolved
+     * `dependencies` indices + `i_order`); `false` also when
+     * validation itself failed or the name is unknown. Invalid
+     * graphs trap via `subsystem_validate_self_or_trap`.
      */
     inline
     PROC subsystem_validate_self( primitive_string name ) -> bool
@@ -685,44 +741,20 @@ namespace tyon
         const subsystem_validation& validation = subsystem_validate();
         bool graph_invalid = (validation.is_valid == false);
         if (graph_invalid) { return false; }
-        const primitive_array<primitive_string>& order =
-            validation.initialization_order;
-        i64 i_self = -1;
-        for (i64 i = 0; i < order.size(); ++i)
-        {
-            bool name_match = subsystem_name_match( name, order[i] );
-            if (name_match) { i_self = i; break; }
-        }
-        bool self_unknown = (i_self < 0);
-        if (self_unknown) { return false; }
         const primitive_array<subsystem_node>& nodes = validation.nodes;
-        i64 i_node_size = nodes.size();
-        for (i64 i_node = 0; i_node < i_node_size; ++i_node)
+        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
         {
             bool self_node = subsystem_name_match( name, nodes[i_node].name );
             if (self_node == false) { continue; }
-            i64 i_self_node = i_node;
-            /* Direct deps come from reverse edges: any node whose
-             * `dependents` list contains `i_self_node` is one of its
-             * deps (dependency -> self edges). */
-            for (i64 i_candidate = 0; i_candidate < i_node_size; ++i_candidate)
+            i64 i_self_order = nodes[i_node].i_order;
+            const primitive_array<i64>& dependencies =
+                nodes[i_node].dependencies;
+            for (i64 i_dep = 0; i_dep < dependencies.size(); ++i_dep)
             {
-                const primitive_array<i64>& dependents =
-                    nodes[i_candidate].dependents;
-                for (i64 i_edge = 0; i_edge < dependents.size(); ++i_edge)
-                {
-                    bool waited_on = (dependents[i_edge] == i_self_node);
-                    if (waited_on == false) { continue; }
-                    i64 i_dep_pos = -1;
-                    for (i64 i = 0; i < order.size(); ++i)
-                    {
-                        bool order_match = subsystem_name_match(
-                            nodes[i_candidate].name, order[i] );
-                        if (order_match) { i_dep_pos = i; break; }
-                    }
-                    bool dep_unordered = (i_dep_pos < 0 || i_dep_pos >= i_self);
-                    if (dep_unordered) { return false; }
-                }
+                i64 i_dependency = dependencies[i_dep];
+                i64 i_dep_order = nodes[i_dependency].i_order;
+                bool dep_unordered = (i_dep_order < 0 || i_dep_order >= i_self_order);
+                if (dep_unordered) { return false; }
             }
             return true;
         }
@@ -750,6 +782,12 @@ namespace tyon
                 return "duplicate_subsystem"_pstr;
             case e_subsystem_error::storage_exhausted:
                 return "storage_exhausted"_pstr;
+            case e_subsystem_error::dependency_not_started:
+                return "dependency_not_started"_pstr;
+            case e_subsystem_error::already_started:
+                return "already_started"_pstr;
+            case e_subsystem_error::start_failed:
+                return "start_failed"_pstr;
         }
         return "unknown"_pstr;
     }
@@ -800,11 +838,11 @@ namespace tyon
             fmt::print( "  [{}] kind={} subsystem=[{}] '{}' "
                 "dependency=[{}] '{}'\n",
                 i,
-                primitive_string_view( kind_name ),
+                kind_name,
                 error.i_subsystem,
-                primitive_string_view( subsystem_name ),
+                subsystem_name,
                 error.i_dependency,
-                primitive_string_view( dependency_name ) );
+                dependency_name );
         }
 
         const primitive_array<primitive_string>& order =
@@ -818,7 +856,7 @@ namespace tyon
             const primitive_string& entry = order[i];
 
             fmt::print( "  [{}] {}\n", i,
-                primitive_string_view( entry ) );
+                entry );
         }
     }
 
@@ -835,61 +873,186 @@ namespace tyon
         if (self_ok == false)
         {
             fmt::print( "subsystem self-serve validation failed for '{}'\n",
-                primitive_string_view( name ) );
+                name );
             subsystem_print_validation_order();
         }
         TYON_PRIMITIVE_POSIT_GOOD(
             self_ok, "subsystem self-serve validation failed" );
     }
 
-    /* Start gate: a subsystem announces it is starting. Validates
-     * the graph + this subsystem's dep subtree
-     * (`subsystem_validate_self`), then marks the row started in
-     * the holder. Returns false (marks nothing) when the name is
-     * empty/unknown, the graph is invalid, this subsystem is out
-     * of order, or it was already started. Call at the top of
-     * each `*_init`: `bool start_ok = subsystem_start("x"_pstr);`
-     * `subsystem_start_guaranteed` is the trapping twin (prints
-     * errors + order, then traps), mirroring
+    /* Start gate: a subsystem announces it is starting. Walks the
+     * fat nodes only: graph must be valid, this node's direct deps
+     * (`dependencies` indices) must be ordered before it and
+     * started (`started`). Marks this node started on success.
+     * Returns `subsystem_start_result` (implicit `bool` is `error`:
+     * `true` = failed): on failure `kind` is the main cause (`start_failed`
+     * umbrella when the graph itself is invalid) and `subfailures`
+     * lists every blocking dependency (name + uid + kind), not just
+     * the first. Marks nothing on failure. Logs every outcome via
+     * `fmt::print` (pre-init safe: `g_logger` is null until
+     * `library_context_init`); every failure also prints the
+     * validation errors + initialization order (same dump as the
+     * guaranteed twin). Call at the top of each `*_init`: test the
+     * result directly (true means error).
+     * `subsystem_start_guaranteed` is the trapping twin (traps
+     * after the same dump), mirroring
      * `subsystem_validate_self_or_trap`.
      */
     inline
-    PROC subsystem_start( primitive_string name ) -> bool
+    PROC subsystem_start( primitive_string name )
+        -> subsystem_start_result
     {
+        subsystem_start_result result;
+        result.subsystem_name = name;
         bool name_empty = (name.empty());
-        if (name_empty) { return false; }
-        bool self_ok = subsystem_validate_self( name );
-        if (self_ok == false) { return false; }
+        if (name_empty)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::start_failed;
+            fmt::print( "subsystem start failed for '<empty>' kind={}\n",
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
         subsystem_context& context = g_subsystem();
-        for (i64 i_record = 0; i_record < context.i_record_size; ++i_record)
+        const subsystem_validation& validation = subsystem_validate();
+        bool graph_invalid = (validation.is_valid == false);
+        if (graph_invalid)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::start_failed;
+            fmt::print( "subsystem start failed for '{}' kind={}\n",
+                name,
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
+        const primitive_array<subsystem_node>& nodes =
+            validation.nodes;
+        i64 i_self_node = -1;
+        for (i64 i_node = 0; i_node < nodes.size(); ++i_node)
         {
             bool name_match = subsystem_name_match(
-                name, context.records[i_record].name );
-            if (name_match == false) { continue; }
-            bool already_started = context.started[i_record];
-            if (already_started) { return false; }
-            context.started[i_record] = true;
-            return true;
+                name, nodes[i_node].name );
+            if (name_match) { i_self_node = i_node; break; }
         }
-        return false;
+        bool self_unknown = (i_self_node < 0);
+        if (self_unknown)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::unknown_subsystem;
+            fmt::print( "subsystem start failed for '{}' kind={}\n",
+                name,
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
+        subsystem_node& self_node = context.validation.nodes[i_self_node];
+        i64 i_self_record = self_node.i_record;
+        if (in_range_i64( i_self_record, 0, context.i_record_size - 1 ))
+        {   result.subsystem_uid = context.ids[i_self_record]; }
+        bool already_started = self_node.started;
+        if (already_started)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::already_started;
+            fmt::print( "subsystem start failed for '{}' kind={}\n",
+                name,
+                subsystem_error_name( result.kind ) );
+            subsystem_print_validation_order();
+            return result;
+        }
+        i64 i_self_order = self_node.i_order;
+        bool blocked = false;
+        for (i64 i_dep = 0; i_dep < self_node.dependencies.size(); ++i_dep)
+        {
+            i64 i_dependency = self_node.dependencies[i_dep];
+            const subsystem_node& dep_node = nodes[i_dependency];
+            i64 i_dep_order = dep_node.i_order;
+            bool dep_unordered = (i_dep_order < 0 || i_dep_order >= i_self_order);
+            e_subsystem_error sub_kind =
+                e_subsystem_error::dependency_not_started;
+            bool dep_blocked = dep_unordered;
+            if (dep_blocked == false) { dep_blocked = (dep_node.started == false); }
+            if (dep_blocked == false) { continue; }
+            blocked = true;
+            if (dep_unordered) { sub_kind = e_subsystem_error::start_failed; }
+            subsystem_start_subfailure subfailure;
+            subfailure.kind = sub_kind;
+            subfailure.dependency_name = dep_node.name;
+            i64 i_dep_record = dep_node.i_record;
+            if (in_range_i64( i_dep_record, 0, context.i_record_size - 1 ))
+            {   subfailure.dependency_uid = context.ids[i_dep_record]; }
+            bool grown = result.subfailures.change_allocation(
+                &context.pool, result.subfailures.size() + 1 );
+            if (grown == false)
+            {
+                result.error = true;
+                result.kind = e_subsystem_error::storage_exhausted;
+                fmt::print( "subsystem start failed for '{}' kind={}\n",
+                    name,
+                    subsystem_error_name( result.kind ) );
+                subsystem_print_validation_order();
+                return result;
+            }
+            bool stored = result.subfailures.push_tail( subfailure );
+            if (stored == false)
+            {
+                result.error = true;
+                result.kind = e_subsystem_error::storage_exhausted;
+                fmt::print( "subsystem start failed for '{}' kind={}\n",
+                    name,
+                    subsystem_error_name( result.kind ) );
+                subsystem_print_validation_order();
+                return result;
+            }
+        }
+        if (blocked)
+        {
+            result.error = true;
+            result.kind = e_subsystem_error::start_failed;
+            if (result.subfailures.size() > 0)
+            {
+                const subsystem_start_subfailure& first_sub =
+                    result.subfailures[0];
+                result.dependency_name = first_sub.dependency_name;
+                result.dependency_uid = first_sub.dependency_uid;
+                result.kind = first_sub.kind;
+            }
+            fmt::print( "subsystem start failed for '{}' kind={} dependency='{}'\n",
+                name,
+                subsystem_error_name( result.kind ),
+                result.dependency_name );
+            for (i64 i_sub = 0; i_sub < result.subfailures.size(); ++i_sub)
+            {
+                const subsystem_start_subfailure& subfailure =
+                    result.subfailures[i_sub];
+                fmt::print( "  [{}] kind={} dependency='{}'\n", i_sub,
+                    subsystem_error_name( subfailure.kind ),
+                    subfailure.dependency_name );
+            }
+            subsystem_print_validation_order();
+            return result;
+        }
+        self_node.started = true;
+        result.error = false;
+        result.kind = e_subsystem_error::none;
+        fmt::print( "subsystem started '{}'\n",
+            name );
+        return result;
     }
 
-    /* Trapping twin of `subsystem_start`: same gate + mark, but
-     * failure prints errors + initialization order, then traps.
-     * Mirrors `subsystem_validate_self_or_trap`.
+    /* Trapping twin of `subsystem_start`: same gate + mark, same
+     * logging and failure dump (both in `subsystem_start`), but
+     * traps on failure. Mirrors `subsystem_validate_self_or_trap`.
      */
     inline
     PROC subsystem_start_guaranteed( primitive_string name ) -> bool
     {
         bool name_empty = (name.empty());
         TYON_PRIMITIVE_POSIT_GOOD( name_empty == false, "subsystem name is empty" );
-        bool start_ok = subsystem_start( name );
-        if (start_ok == false)
-        {
-            fmt::print( "subsystem start failed for '{}'\n",
-                primitive_string_view( name ) );
-            subsystem_print_validation_order();
-        }
+        subsystem_start_result result = subsystem_start( name );
+        bool start_ok = (result.error == false);
         TYON_PRIMITIVE_POSIT_GOOD(
             start_ok, "subsystem start failed" );
         return start_ok;
@@ -903,10 +1066,8 @@ namespace tyon
     PROC subsystem_reset() -> void
     {
         subsystem_context& context = g_subsystem();
-        for (i64 i_record = 0; i_record < k_max_records; ++i_record)
-        {
-            context.started[i_record] = false;
-        }
+        /* Started flags live on the fat nodes; `release_validation`
+         * below drops the nodes (fresh validation starts unstarted). */
         context.i_record_size = 0;
         context.release_validation();
         context.deps_pool.reset();

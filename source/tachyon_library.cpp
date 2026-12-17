@@ -888,6 +888,9 @@ namespace tyon
                 " been initialized but 'library_context_init' was called again" );
             TYON_BREAK();
         }
+        bool start_bad = subsystem_start_guaranteed( "tachyon.library"_pstr );
+        bool start_bad_1 = subsystem_start_guaranteed( "tachyon.subsystem"_pstr );
+
         g_library = arg;
         g_program_epoch = time_now();
         if (arg->global_allocator == nullptr)

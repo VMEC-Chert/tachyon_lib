@@ -725,12 +725,15 @@ struct primitive_string
     {   return !(*this == rhs); }
 };
 
-/* Borrowed-text view for `fmt` call sites: pointer+length, never
- * `%s` on `data` (not NUL-terminated). Guarded so mini/pre-init
- * builds without fmt stay clean; this header never includes fmt
- * itself (include it first, then the guard sees `FMT_VERSION`).
- * Opt in explicitly with `#define TYON_PRIMITIVE_STRING_FMT_VIEW 1`
- * before including this header. */
+/* fmt adapter: `format_as` (like `v3_f32` in `tachyon_math.h`)
+ * makes `primitive_string` formattable directly (`{}`, width,
+ * padding) with no per-site view wrapper. Returns a borrowed
+ * pointer+length view, never `%s` on `data` (not NUL-terminated).
+ * Guarded so mini/pre-init builds without fmt stay clean; this
+ * header never includes fmt itself (include it first, then the
+ * guard sees `FMT_VERSION`). Opt in explicitly with
+ * `#define TYON_PRIMITIVE_STRING_FMT_VIEW 1` before including
+ * this header. */
 #ifndef TYON_PRIMITIVE_STRING_FMT_VIEW
 #  ifdef FMT_VERSION
 #    define TYON_PRIMITIVE_STRING_FMT_VIEW 1
@@ -741,7 +744,7 @@ struct primitive_string
 
 #if (TYON_PRIMITIVE_STRING_FMT_VIEW)
 inline
-PROC primitive_string_view( primitive_string name ) -> fmt::string_view
+PROC format_as( primitive_string name ) -> fmt::string_view
 {
     return fmt::string_view( name.data,
         static_cast<std::size_t>( name.size() ) );
