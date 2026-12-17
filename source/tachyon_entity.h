@@ -147,15 +147,10 @@ namespace tyon
         return result;
     }
 
-    /* Everything below is the subsystem half of the entity system.
-     * Names are `primitive_string` (borrowed literals + length, no
-     * null scans) and storage is a static pool + primitive_array, so
-     * this runs before library_context_init where g_allocator does
-     * not exist yet. Kahn's algorithm: nodes with indegree zero
-     * initialize next, each round is one layer, flattening yields a
-     * valid order, leftovers imply a cycle. Edge direction:
-     * dependency -> subsystem.
-     */
+    /* Subsystem half. Pre-init: holder pool only (no g_allocator).
+     * Lifecycle: register -> validate -> start. Persistent
+     * entities survive validation rebuilds; graph cache does not.
+     * Edge direction: dependency -> subsystem. */
 
     enum class e_subsystem_error : i32
     {
@@ -205,13 +200,8 @@ namespace tyon
         uid dependency_uid;
     };
 
-    /* Result of `subsystem_start`: one main failure plus an array of
-     * sub-failures (every blocking dependency, not just the first).
-     * `error` is `true` iff the start failed (`kind != none`);
-     * converts implicitly to that `bool`, so
-     * `if (subsystem_start(name)) { error }` reads directly.
-     * Success carries `error == false`, `kind == none`, no
-     * subfailures. */
+    /* `subsystem_start` result. Implicit bool is `error`
+     * (true == failed). */
     struct subsystem_start_result
     {
         bool error = false;
@@ -226,12 +216,8 @@ namespace tyon
         {   return error; }
     };
 
-    /* Persistent subsystem entity: durable per-subsystem record
-     * (name + uid + dependency names) plus runtime state (`started`,
-     * future attributes). Lives in the holder's static array and
-     * survives graph invalidation (`release_validation` only drops
-     * the disposable validation cache). The fat graph node refers
-     * back by entity index (`i_entity`). */
+    /* Persistent entity: name/uid/deps + `started`. Survives
+     * validation rebuilds; node refers back via `i_entity`. */
     struct subsystem_entity
     {
         primitive_string name;
@@ -260,10 +246,7 @@ namespace tyon
         start_ready,
     };
 
-    /* Fat graph node: disposable graph data only (rebuilt per
-     * validation). `dependencies` holds resolved node indices
-     * (unknown names omitted; already reported as errors). Runtime
-     * state lives on the persistent entity, reached via `i_entity`. */
+    /* Disposable graph node (rebuilt per validation). */
     struct subsystem_node
     {
         primitive_string name;
@@ -293,12 +276,8 @@ namespace tyon
     inline constexpr i64 k_max_dependencies = 64;
     inline constexpr isize k_pool_bytes = 64 * 1024;
 
-    /* Grow append: reserve geometrically (double, min 8) then
-     * `push_tail`. The validator pre-reserves the max graph up
-     * front (validation start), so this is a safety path only:
-     * false = pool exhaustion (`storage_exhausted`), the single
-     * size-failure outcome. Allocation lives on reserve; push
-     * never allocates. */
+    /* Geometric grow append (double, min 8); safety path only.
+     * False = pool exhaustion. */
     template <typename T>
     inline
     PROC subsystem_append( i_allocator* allocator,
@@ -375,29 +354,19 @@ namespace tyon
         return (left == right);
     }
 
-    /* The one validator (Kahn). Phases:
-     * 1. Unique nodes (`:347`): first row per name wins; later
-     *    dups error and are skipped — hence the inner bound is the
-     *    live `nodes.size()`, NOT the input row count (the historical
-     *    range bug). Node indices != input rows after any skip;
-     *    `i_entity` maps back.
-     * 2. Edges (`:394`): each entity's dependency *names* resolve
-     *    to node indices; unknown/self deps error; resolved deps
-     *    land on BOTH `dependencies` (forward, this node) and
-     *    `dependents` (reverse, on the dep) + indegree++.
-     * 3. Layers (`:468`): indegree-zero nodes form layer 0; emit
-     *    them (recording `i_order`), decrement dependents, collect
-     *    newly-zero nodes as the next layer; repeat.
-     * 4. Leftovers (`:575`): nodes never emitted still have
-     *    `indegree > 0` => cycle (one error each).
-     * Input `entities` is borrowed (caller keeps entities alive).
-     * Writes `nodes`/errors/`initialization_order`/
-     * `initialization_layers` through `allocator`: exhaustion is
-     * fatal (`storage_exhausted`), never a corrupt order. NOTE:
-     * several grow-failure paths return early WITHOUT clearing
-     * `is_valid` (partial validation, `i_order == -1`); consumers
-     * must treat that as invalid (every validate kind does).
-     */
+    /* Kahn validator, 4 phases:
+     * 1. Unique nodes: first row per name wins; dups error+skip.
+     *    Inner bound = live `nodes.size()` (NOT input rows; after
+     *    a skip they diverge — historical range bug). `i_entity`
+     *    maps node index back to input row.
+     * 2. Edges: dep names -> indices; unknown/self error; store
+     *    forward (`dependencies`) + reverse (`dependents`) + indegree.
+     * 3. Layers: emit indegree-0 nodes (`i_order`), decrement
+     *    dependents, newly-zero form next layer.
+     * 4. Leftovers (`indegree>0`) = cycle.
+     * Exhaustion fatal (`storage_exhausted`). Some early returns
+     * skip `is_valid=false` (partial: `i_order==-1`); every
+     * validate kind treats that as invalid via `i_order` check. */
     inline
     PROC subsystem_validate_subsystems(
         i_allocator* allocator,
@@ -407,11 +376,7 @@ namespace tyon
         subsystem_validation validation;
         i64 i_entity_size = entities.size();
         if (i_entity_size <= 0) { return validation; }
-        /* Pre-reserve the max graph up front (reasonable bound:
-         * table capacity). Grow-by-one allocation failure was
-         * premature pessimism at this scale (~dozens of rows);
-         * reserve failure here is the single size-failure path
-         * (`storage_exhausted`, invalid, complete nothing). */
+        /* Pre-reserve max graph; failure = storage_exhausted. */
         bool reserved_nodes = validation.nodes.change_allocation(
             allocator, k_max_entities );
         bool reserved_order = validation.initialization_order
@@ -676,21 +641,7 @@ namespace tyon
         return validation;
     }
 
-    /* The one subsystem table + validator holder.
-     *
-     * `g_subsystem()` is a simplified derivative of `entity_context`:
-     * same shape (pool + table + cached validation), pared to what
-     * pre-init needs. The pool is a `primitive_allocator`
-     * (bump pool implementing the primitive allocator interface;
-     * N is the template parameter: widen or narrow it here); rows
-     * live in a fixed `entities` array. One input, one table,
-     * one validator, one output.
-     *
-     * Failure behavior: an invalid graph traps on the self-serve
-     * path; `errors` is the test-only reporting path.
-     * Lookups fall back read-through to the table on a
-     * `g_entity->names` miss; nothing is ever written back.
-     */
+    /* Subsystem holder: pool + entities + cached validation. */
     struct subsystem_context
     {
         primitive_allocator<k_pool_bytes> pool;
@@ -727,21 +678,9 @@ namespace tyon
         return context;
     }
 
-    /* Self-registration: one row per module, next to its own code:
-     * `subsystem_register("tachyon.vulkan"_pstr,
-     *                      { "tachyon.library"_pstr })`.
-     * Names are constexpr `primitive_string` views (pointer+length):
-     * literal-derived, no null scan after construction. The uid is
-     * minted (`uuid_generate`) and stored on the entity. Returns false
-     * when the table is full. Empty name is a POSIT trap.
-     *
-     * There is deliberately no borrowed-span registration form:
-     * callers cannot guarantee a dependency array is initialized or
-     * outlives a static registration. This function therefore
-     * copies the name and dependency descriptors into `deps_pool`
-     * before storing the record. (The pointed-to characters are
-     * still borrowed constexpr literal storage.)
-     */
+    /* Register one row. Copies name+dep descriptors into
+     * `deps_pool` (callers cannot guarantee borrowed arrays are
+     * initialized/alive at static-init time). */
     inline
     PROC subsystem_register( primitive_string name,
         std::initializer_list<primitive_string> dependencies ) -> bool
@@ -804,19 +743,11 @@ namespace tyon
         return table;
     }
 
-    /* The one validator entry point, reading the one table. Cached:
-     * repeat calls reuse the previous output until the table changes
-     * (adds and reset invalidate it). Returns by reference: callers
-     * read but never own.
-     *
-     * Bootstrap: the first build also marks the substrate entity
-     * (`tachyon.subsystem`, registered dep-free from
-     * `tachyon_entity.cpp` statics) started. The substrate is
-     * pre-library infrastructure (holder pool, no `g_allocator`/
-     * `g_logger`), so it must not wait for `library_context_init` —
-     * an optional module may never run. Marking here (not via
-     * `subsystem_start`) avoids recursing through the gate.
-     */
+    /* Cached validator entry point. First build also marks the
+     * substrate entity (`tachyon.subsystem`, dep-free) started:
+     * it is pre-library infra (holder pool only), so it must not
+     * wait for `library_context_init`. Direct mark (no gate
+     * recursion). */
     inline
     PROC subsystem_validate() -> const subsystem_validation&
     {
@@ -884,16 +815,8 @@ namespace tyon
         return true;
     }
 
-    /* Unified per-name validation at caller-selected strictness:
-     * - `graph`: graph valid (complete order exists).
-     * - `self`: graph + this node's deps ordered before it.
-     * - `start_ready`: self + every direct dep started (persistent
-     *   entity flags).
-     * `false` also when the name is empty/unknown. Partial
-     * validation (allocation failure, `i_order == -1`) never reports
-     * valid at any kind. Invalid graphs trap via
-     * `subsystem_validate_self_or_trap`.
-     */
+    /* Per-name validation by kind: `graph` (structural),
+     * `self` (+ deps ordered), `start_ready` (+ deps started). */
     inline
     PROC subsystem_validate_kind( primitive_string name,
         e_subsystem_validate_kind validate_kind ) -> bool
@@ -978,14 +901,8 @@ namespace tyon
         return subsystem_error_name( kind );
     }
 
-    /* Print validation errors (names stored on each error), then
-     * the initialization order. Diagnostic only: `fmt::print`
-     * directly, no logger (null pre-init). Note the split lookup:
-     * validator errors carry *node* indices (`i_subsystem`) while
-     * `duplicate_subsystem` carries *input-row* indices — hence the
-     * kind-guarded `<none>` substitution below rather than a blind
-     * node lookup. Names print via `format_as` (pointer+length),
-     * never `%s` on `data` (not NUL-terminated). */
+    /* Print errors + order. Errors carry node indices except
+     * `duplicate_subsystem` (input-row); `<none>` guard below. */
     inline
     PROC subsystem_print_validation_order() -> void
     {
@@ -1099,28 +1016,10 @@ namespace tyon
         subsystem_print_validation_order();
     }
 
-    /* Start gate: a subsystem announces it is starting. Lifecycle:
-     * `register -> validate -> start`. Delegates graph proof to
-     * `subsystem_validate_kind(..., start_ready)` (shared lookup +
-     * order check); this gate adds only the runtime fact that fact
-     * cannot know — every direct dep's persistent `started` flag —
-     * collected here as subfailures. Marks the persistent entity
-     * started on success. Returns `subsystem_start_result`
-     * (implicit `bool` is `error`: `true` = failed): main `kind`
-     * mirrors the first subfailure (umbrella `start_failed` when
-     * the graph itself is invalid); `subfailures` lists every
-     * unstarted direct dep (name + uid). Marks nothing on failure.
-     * Logs every outcome via `fmt::print` (pre-init safe:
-     * `g_logger` is null until `library_context_init`); every
-     * failure also prints the validation errors + initialization
-     * order (single dump at the failure exit below). Call at the
-     * top of each `*_init`: test the result directly (true means
-     * error). A failed start auto-errors this subsystem, failing
-     * all child dependents via their flag check.
-     * `subsystem_start_guaranteed` is the trapping twin (traps
-     * after the same dump), mirroring
-     * `subsystem_validate_self_or_trap`.
-     */
+    /* Start gate. Order proof delegated (`deps_ordered`); gate
+     * adds the one runtime fact: direct deps' persistent `started`
+     * flags. Failure auto-errors this subsystem; dependents fail
+     * via their own flag check. True == error. */
     inline
     PROC subsystem_start( primitive_string name )
         -> subsystem_start_result
