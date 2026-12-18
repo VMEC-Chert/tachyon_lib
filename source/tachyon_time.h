@@ -236,10 +236,12 @@ namespace tyon
             time_i64 i_copy = 0;
             if (arg != nullptr)
             {
-                while (arg[i_copy] != '\0' && i_copy < capacity - 1)
+                for (time_i64 i_read = 0;
+                     arg[i_read] != '\0' && i_read < capacity - 1;
+                     ++i_read)
                 {
-                    text[i_copy] = arg[i_copy];
-                    ++i_copy;
+                    text[i_read] = arg[i_read];
+                    i_copy = i_read + 1;
                 }
             }
             text[i_copy] = '\0';
@@ -251,9 +253,11 @@ namespace tyon
 
         constexpr auto size() const -> time_i64
         {
-            time_i64 i_total = 0;
-            while (text[i_total] != '\0') { ++i_total; }
-            return i_total;
+            for (time_i64 i_total = 0; i_total < capacity; ++i_total)
+            {
+                if (text[i_total] == '\0') { return i_total; }
+            }
+            return capacity;
         }
 
         constexpr auto c_str() const -> const char*
@@ -276,67 +280,69 @@ namespace tyon
         constexpr auto operator+=( const char* arg ) -> time_string&
         {
             if (arg == nullptr) { return *this; }
-            time_i64 i_read = 0;
-            while (arg[i_read] != '\0') { *this += arg[i_read]; ++i_read; }
+            for (time_i64 i_read = 0; arg[i_read] != '\0'; ++i_read)
+            {
+                *this += arg[i_read];
+            }
             return *this;
         }
 
         constexpr auto operator+=(
             const time_string& arg ) -> time_string&
         {
-            time_i64 i_read = 0;
-            while (arg.text[i_read] != '\0')
+            time_i64 i_limit = arg.size();
+            for (time_i64 i_read = 0; i_read < i_limit; ++i_read)
             {
                 *this += arg.text[i_read];
-                ++i_read;
+            }
+            return *this;
+        }
+
+        /* Append `value` in decimal, padded to at least `width`
+         * chars with `pad` (longer values just print in full).
+         * `group` inserts a separator every 3 digits counting
+         * from the right (dozens style: ',' or ' '); '\0' disables.
+         * Digits buffer holds 20 chars because that's the most
+         * digits a uint64 can have. */
+        constexpr auto append_format( time_u64 value,
+            time_i64 width = 0, char pad = ' ',
+            char group = '\0' ) -> time_string&
+        {
+            char digits[20] = {};
+            time_i64 i_digit_count = 0;
+            if (value == 0) { digits[i_digit_count++] = '0'; }
+            for (time_i64 i_digit = 0; i_digit < 20 && value > 0; ++i_digit)
+            {
+                digits[i_digit] =
+                    static_cast<char>( '0' + value % 10 );
+                ++i_digit_count;
+                value /= 10;
+            }
+            for (time_i64 i_pad = i_digit_count; i_pad < width; ++i_pad)
+            {
+                digits[i_digit_count++] = pad;
+            }
+            for (time_i64 i_emit = i_digit_count - 1; i_emit >= 0; --i_emit)
+            {
+                *this += digits[i_emit];
+                if (group != '\0' && i_emit > 0 &&
+                    i_emit % 3 == 0)
+                {
+                    *this += group;
+                }
             }
             return *this;
         }
     };
 
-    constexpr auto time_string_append_u64( char* buffer,
-        time_i64& i_write, time_u64 value ) -> void
+    /* "[ns]" elapsed text, formatted in a constexpr pass.
+     * Digits grouped by 3 from the right, comma-separated. */
+    constexpr auto make_time_string(
+        time_u64 elapsed_ns ) -> time_string
     {
-        char digits[20] = {};
-        time_i64 i_digit = 0;
-        if (value == 0) { digits[i_digit++] = '0'; }
-        while (value > 0)
-        {
-            digits[i_digit] = static_cast<char>( '0' + value % 10 );
-            ++i_digit;
-            value /= 10;
-        }
-        while (i_digit < 3) { digits[i_digit++] = ' '; }
-        while (i_digit > 0)
-        {
-            --i_digit;
-            if (i_write < time_string::capacity - 1)
-            {
-                buffer[i_write] = digits[i_digit];
-                ++i_write;
-            }
-        }
-        buffer[i_write] = '\0';
-    }
-
-    /* "[ms us ns]" elapsed text, formatted in a constexpr pass. */
-    constexpr auto make_time_string( time_u64 elapsed_ns ) -> time_string
-    {
-        time_u64 milliseconds = elapsed_ns / 1'000'000;
-        time_u64 remainder_ns = elapsed_ns % 1'000'000;
-        time_u64 microseconds = remainder_ns / 1'000;
-        time_u64 nanoseconds = remainder_ns % 1'000;
-
         time_string result;
         result += '[';
-        time_i64 i_write = result.size();
-        time_string_append_u64( result.text, i_write, milliseconds );
-        result += ' ';
-        i_write = result.size();
-        time_string_append_u64( result.text, i_write, microseconds );
-        result += ' ';
-        i_write = result.size();
-        time_string_append_u64( result.text, i_write, nanoseconds );
+        result.append_format( elapsed_ns, 0, ' ', ',' );
         result += " ns]";
         return result;
     }

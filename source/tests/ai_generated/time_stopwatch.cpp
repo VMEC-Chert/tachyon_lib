@@ -47,6 +47,15 @@ TEST_CASE( "time_string construction and append" )
             "0123456789012345678901234567890123456789ABCDEF" };
         full += 'Z';
         CHECK( full.size() == time_string::capacity - 1 );
+
+        time_string number;
+        number.append_format( 7, 3, '0' );
+        CHECK( std::string( number.c_str() ) == "007" );
+        number.append_format( 12345, 3, ' ' );
+        CHECK( std::string( number.c_str() ) == "00712345" );
+        time_string bare;
+        bare.append_format( 42 );
+        CHECK( std::string( bare.c_str() ) == "42" );
     }
 
     SECTION( "constexpr append" )
@@ -66,17 +75,28 @@ TEST_CASE( "time_string construction and append" )
 
 TEST_CASE( "make_time_string formatting" )
 {
+    // Digits grouped by 3 from the right, comma-separated.
     time_string elapsed = make_time_string( 120345678 );
-    CHECK( std::string( elapsed.c_str() ) == "[120 345 678 ns]" );
+    CHECK( std::string( elapsed.c_str() ) == "[120,345,678 ns]" );
     CHECK( elapsed.size() == 16 );
 
     time_string zero = make_time_string( 0 );
-    CHECK( std::string( zero.c_str() ) == "[  0   0   0 ns]" );
+    CHECK( std::string( zero.c_str() ) == "[0 ns]" );
+    CHECK( std::string( make_time_string( 999 ).c_str() ) ==
+           "[999 ns]" );
+    CHECK( std::string( make_time_string( 1000 ).c_str() ) ==
+           "[1,000 ns]" );
+    // Past one second: full digit string, grouped.
+    CHECK( std::string( make_time_string( 1234567890ull ).c_str() ) ==
+           "[1,234,567,890 ns]" );
+    CHECK( std::string(
+               make_time_string( 18446744073709551615ull ).c_str() ) ==
+           "[18,446,744,073,709,551,615 ns]" );
 
     static_assert( make_time_string( 120345678 ).size() == 16 );
     static_assert( make_time_string( 120345678 )[0] == '[' );
-    static_assert( make_time_string( 120345678 )[15] == ']' );
-    static_assert( make_time_string( 0 ).size() == 16 );
+    static_assert( make_time_string( 1234567890ull ).size() == 18 );
+    static_assert( make_time_string( 0 ).size() == 6 );
 }
 
 TEST_CASE( "time_stopwatch lifecycle" )
@@ -129,6 +149,19 @@ TEST_CASE( "time_stopwatch lifecycle" )
         watch.counter += 1;
         CHECK( watch.counter == 1 );
         CHECK( watch.clock.count() == 120345678 );
+    }
+
+    SECTION( "accumulated past one second (synthetic)" )
+    {
+        // time_scope path: clock/counter folded externally, no sleeping.
+        time_stopwatch watch{ "long", "synthetic 1.23s test", true };
+        watch.clock += std::chrono::nanoseconds( 1234567890ll );
+        watch.counter += 1;
+        CHECK( watch.counter == 1 );
+        CHECK( watch.clock.count() == 1234567890ll );
+        CHECK( watch.clock.count() >= 1000000000ll );
+        REQUIRE( watch.clock.count() < 5000000000ll );
+        // Destructor reports: "[1,234,567,890 ns] [long] synthetic 1.23s test".
     }
 
     SECTION( "re-arm accumulates a second interval" )
