@@ -221,15 +221,31 @@ namespace tyon
         std::printf( "[%s] %s\n", category, message.c_str() );
     }
 
-    /* Fixed-capacity text. Constexpr-constructible from C-string
-     * literals; std::string copies (non-constexpr). Longer input
-     * truncates. */
+    /* Fixed-capacity sized text: length is stored (`size_`), never
+     * scanned for. Constexpr-constructible from C-string literals
+     * (scan only at that input boundary) or sized buffers;
+     * std::string copies by size. Longer input truncates.
+     * Invariant: text[size_] == '\0', so c_str() stays usable. */
     struct time_string
     {
         static constexpr time_i64 capacity = 40;
         char text[capacity] = {};
+        time_i64 size_ = 0;
 
         constexpr time_string() = default;
+
+        constexpr time_string( const char* arg, time_i64 arg_size )
+        {
+            time_i64 i_limit = arg_size;
+            if (arg == nullptr || i_limit < 0) { i_limit = 0; }
+            if (i_limit > capacity - 1) { i_limit = capacity - 1; }
+            for (time_i64 i_read = 0; i_read < i_limit; ++i_read)
+            {
+                text[i_read] = arg[i_read];
+            }
+            size_ = i_limit;
+            text[size_] = '\0';
+        }
 
         constexpr time_string( const char* arg )
         {
@@ -244,21 +260,17 @@ namespace tyon
                     i_copy = i_read + 1;
                 }
             }
-            text[i_copy] = '\0';
+            size_ = i_copy;
+            text[size_] = '\0';
         }
 
         time_string( const std::string& arg )
-            : time_string( arg.c_str() )
+            : time_string( arg.data(),
+                static_cast<time_i64>( arg.size() ) )
         {}
 
         constexpr auto size() const -> time_i64
-        {
-            for (time_i64 i_total = 0; i_total < capacity; ++i_total)
-            {
-                if (text[i_total] == '\0') { return i_total; }
-            }
-            return capacity;
-        }
+        {   return size_; }
 
         constexpr auto c_str() const -> const char*
         {   return text; }
@@ -268,11 +280,11 @@ namespace tyon
 
         constexpr auto operator+=( char arg ) -> time_string&
         {
-            time_i64 i_write = size();
-            if (i_write < capacity - 1)
+            if (size_ < capacity - 1)
             {
-                text[i_write] = arg;
-                text[i_write + 1] = '\0';
+                text[size_] = arg;
+                ++size_;
+                text[size_] = '\0';
             }
             return *this;
         }
@@ -280,21 +292,39 @@ namespace tyon
         constexpr auto operator+=( const char* arg ) -> time_string&
         {
             if (arg == nullptr) { return *this; }
+            time_i64 i_length = 0;
             for (time_i64 i_read = 0; arg[i_read] != '\0'; ++i_read)
             {
-                *this += arg[i_read];
+                ++i_length;
             }
+            time_i64 i_room = capacity - 1 - size_;
+            time_i64 i_copy = i_length;
+            if (i_copy > i_room) { i_copy = i_room; }
+            time_i64 i_write = size_;
+            for (time_i64 i_read = 0; i_read < i_copy; ++i_read)
+            {
+                text[i_write] = arg[i_read];
+                ++i_write;
+            }
+            size_ = i_write;
+            text[size_] = '\0';
             return *this;
         }
 
         constexpr auto operator+=(
             const time_string& arg ) -> time_string&
         {
-            time_i64 i_limit = arg.size();
-            for (time_i64 i_read = 0; i_read < i_limit; ++i_read)
+            time_i64 i_room = capacity - 1 - size_;
+            time_i64 i_copy = arg.size();
+            if (i_copy > i_room) { i_copy = i_room; }
+            time_i64 i_write = size_;
+            for (time_i64 i_read = 0; i_read < i_copy; ++i_read)
             {
-                *this += arg.text[i_read];
+                text[i_write] = arg.text[i_read];
+                ++i_write;
             }
+            size_ = i_write;
+            text[size_] = '\0';
             return *this;
         }
 
@@ -318,18 +348,20 @@ namespace tyon
                 ++i_digit_count;
                 value /= 10;
             }
-            for (time_i64 i_pad = i_digit_count; i_pad < width; ++i_pad)
+            for (time_i64 i_pad = i_digit_count;
+                 i_pad < width && i_digit_count < 20; ++i_pad)
             {
                 digits[i_digit_count++] = pad;
             }
-            for (time_i64 i_emit = i_digit_count - 1; i_emit >= 0; --i_emit)
+            for (time_i64 i_reverse = 0;
+                 i_reverse < i_digit_count; ++i_reverse)
             {
+                time_i64 i_emit = i_digit_count - 1 - i_reverse;
                 *this += digits[i_emit];
-                if (group != '\0' && i_emit > 0 &&
-                    i_emit % 3 == 0)
-                {
-                    *this += group;
-                }
+                bool group_boundary =
+                    (group != '\0' && i_emit > 0 &&
+                     (i_digit_count - i_reverse) % 3 == 1);
+                if (group_boundary) { *this += group; }
             }
             return *this;
         }

@@ -56,6 +56,20 @@ TEST_CASE( "time_string construction and append" )
         time_string bare;
         bare.append_format( 42 );
         CHECK( std::string( bare.c_str() ) == "42" );
+
+        // Absurd width clamps to the 20-digit buffer (regression:
+        // pad loop once overflowed digits[20]).
+        time_string wide;
+        wide.append_format( 7ull, 100, '0' );
+        CHECK( wide.size() == 20 );
+        CHECK( wide.c_str()[wide.size()] == '\0' );
+
+        // Append past capacity keeps the terminator invariant.
+        time_string clamped;
+        for (time_i64 i_fill = 0; i_fill < 100; ++i_fill)
+        {   clamped += 'x'; }
+        CHECK( clamped.size() == time_string::capacity - 1 );
+        CHECK( clamped.c_str()[clamped.size()] == '\0' );
     }
 
     SECTION( "constexpr append" )
