@@ -230,4 +230,235 @@ namespace tyon
         result.size = arg.size;
         return result;
     }
+
+
+    PROC string_cast( e_primitive arg ) -> fstring
+    {
+        switch (arg)
+        {
+            case e_primitive::none:       return "e_primitive::none";
+            case e_primitive::any:        return "e_primitive::any";
+            case e_primitive::integer_:   return "e_primitive::integer_";
+            case e_primitive::float_:     return "e_primitive::float_";
+            case e_primitive::boolean_:   return "e_primitive::boolean_";
+            case e_primitive::character_: return "e_primitive::character_";
+            case e_primitive::byte_:      return "e_primitive::byte_";
+            case e_primitive::pointer_:   return "e_primitive::pointer_";
+            case e_primitive::string_:    return "e_primitive::string_";
+            case e_primitive::tyon_string:    return "e_primitive::tyon_string";
+        }
+        return "no_conversion_found";
+    }
+
+    PROC dynamic_primitive::get_string() -> monad<fstring>
+    {   monad<fstring> result;
+        if (type == e_primitive::string_)
+        {   result.value = string_;
+        }
+        else
+        {   result.error = true;
+        }
+        return result;
+    }
+
+    PROC dynamic_primitive::get_integer() -> monad<i64>
+    {
+        if (type == e_primitive::integer_)
+        {   return { integer_, false }; }
+        return { 0, true };
+    };
+
+    PROC dynamic_primitive::get_float() -> monad<f64>
+    {
+        if (type == e_primitive::integer_)
+        {   return { float_, false }; }
+        return { 0.0, true };
+    };
+
+    PROC dynamic_primitive::get_boolean() -> monad<bool>
+    {
+        if (type == e_primitive::integer_)
+        {   return { boolean_, false }; }
+        return { false, true };
+    };
+
+    PROC dynamic_primitive::get_character() -> monad<char>
+    {
+        if (type == e_primitive::integer_)
+        {   return { character_, false }; }
+        return { 0, true };
+    };
+
+    PROC dynamic_primitive::get_byte() -> monad<byte>
+    {
+        if (type == e_primitive::byte_)
+        {   return { byte_, false }; }
+        return { byte{0}, true };
+    };
+
+    PROC dynamic_primitive::get_pointer() -> monad<raw_pointer>
+    {
+        if (type == e_primitive::byte_)
+        {   return { pointer_, false }; }
+        return { nullptr, true };
+    };
+
+    PROC dynamic_primitive::get_tyon_string() -> monad<string>
+    {
+        if (type == e_primitive::tyon_string)
+        {   return { tyon_string, false }; }
+        return { {}, true };
+    };
+
+    CONSTRUCTOR dynamic_primitive::dynamic_primitive()
+    {   memory_zero_raw( this, sizeof(dynamic_primitive));
+    }
+
+    CONSTRUCTOR dynamic_primitive::dynamic_primitive( const dynamic_primitive& arg )
+    {   memory_zero_raw( this, sizeof(dynamic_primitive));
+        copy_from( arg );
+    }
+
+    PROC dynamic_primitive::operator= ( const dynamic_primitive& rhs ) -> dynamic_primitive&
+    {   return copy_from( rhs );
+    }
+
+    PROC dynamic_primitive::operator= ( const fstring& rhs ) -> dynamic_primitive&
+    {   clean_old();
+        new(&string_) fstring { rhs };
+        type = e_primitive::string_;
+        return *this;
+    }
+
+    /* why: typed assignment implies the stored type, so property
+     * consumers need one set path (assign) instead of per-type
+     * setters. Scalars only; string via the fstring overload. */
+    PROC dynamic_primitive::operator= ( int rhs ) -> dynamic_primitive&
+    {   clean_old();
+        integer_ = rhs;
+        type = e_primitive::integer_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( i64 rhs ) -> dynamic_primitive&
+    {   clean_old();
+        integer_ = rhs;
+        type = e_primitive::integer_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( f64 rhs ) -> dynamic_primitive&
+    {   clean_old();
+        float_ = rhs;
+        type = e_primitive::float_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( bool rhs ) -> dynamic_primitive&
+    {   clean_old();
+        boolean_ = rhs;
+        type = e_primitive::boolean_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( char rhs ) -> dynamic_primitive&
+    {   clean_old();
+        character_ = rhs;
+        type = e_primitive::character_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( byte rhs ) -> dynamic_primitive&
+    {   clean_old();
+        byte_ = rhs;
+        type = e_primitive::byte_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::copy_from( const dynamic_primitive& rhs ) -> dynamic_primitive&
+    {
+        clean_old();
+        switch (rhs.type)
+        {
+            case e_primitive::integer_:    dynamic_traits<i64>::copy( *this, rhs ); break;
+            case e_primitive::float_:      dynamic_traits<f64>::copy( *this, rhs ); break;
+            case e_primitive::boolean_:    dynamic_traits<bool>::copy( *this, rhs ); break;
+            case e_primitive::character_:  dynamic_traits<char>::copy( *this, rhs ); break;
+            case e_primitive::byte_:       dynamic_traits<byte>::copy( *this, rhs ); break;
+            case e_primitive::pointer_:    dynamic_traits<raw_pointer>::copy( *this, rhs ); break;
+            case e_primitive::string_:     dynamic_traits<fstring>::copy( *this, rhs ); break;
+            case e_primitive::tyon_string: dynamic_traits<string>::copy( *this, rhs ); break;
+            default: break;
+        }
+        type = rhs.type;
+        return *this;
+    }
+
+    DESTRUCTOR dynamic_primitive::~dynamic_primitive()
+    {
+        clean_old();
+    }
+
+    PROC dynamic_primitive::clean_old() -> void
+    {
+        switch (type)
+        {
+            case e_primitive::string_:     dynamic_traits<fstring>::destroy( *this ); break;
+            case e_primitive::tyon_string: dynamic_traits<string>::destroy( *this ); break;
+            default: break;
+        }
+        memory_zero_raw( &this->_buffer, 32);
+        type = e_primitive::none;
+    }
+
+    PROC dynamic_primitive_from_string( e_primitive input_type, fstring arg ) -> dynamic_primitive
+    {
+        dynamic_primitive result;
+        bool ok = false;
+        switch (input_type)
+        {
+            case e_primitive::integer_:    ok = dynamic_traits<i64>::parse( result, arg ); break;
+            case e_primitive::float_:      ok = dynamic_traits<f64>::parse( result, arg ); break;
+            case e_primitive::boolean_:    ok = dynamic_traits<bool>::parse( result, arg ); break;
+            case e_primitive::character_:  ok = dynamic_traits<char>::parse( result, arg ); break;
+            case e_primitive::byte_:       ok = dynamic_traits<byte>::parse( result, arg ); break;
+            case e_primitive::string_:     ok = dynamic_traits<fstring>::parse( result, arg ); break;
+            default: break;
+        }
+        if (ok) { result.type = input_type; }
+        return result;
+    }
+
+    PROC to_string( dynamic_primitive arg ) -> fstring
+    {
+        switch (arg.type)
+        {
+            case e_primitive::none:        return "none";
+            case e_primitive::any:         TYON_BREAK(); break;
+            case e_primitive::integer_:    return fmt::format( "{}", arg.integer_ );
+            case e_primitive::float_:      return fmt::format( "{}", arg.float_ );
+            case e_primitive::boolean_:    return fmt::format( "{}", arg.boolean_ );
+            case e_primitive::character_:  return fmt::format( "{}", arg.character_ );
+            case e_primitive::byte_:       return fmt::format( "{}", arg.byte_ );
+            case e_primitive::pointer_:    return fmt::format( "{}", static_cast<const void*>( arg.pointer_.data ) );
+            case e_primitive::string_:     return fmt::format( "{}", arg.string_ );
+            case e_primitive::tyon_string:
+            {
+                string copy = arg.tyon_string;
+                return fmt::format( "{}", fstring( copy ) );
+            }
+        }
+        return fstring{};
+    }
+
+    PROC log_error_result( fstring message, bool error ) -> void
+    {
+        if (error)
+        {   TYON_ERRORF( "{} : Failed", message ); }
+        else
+        {   TYON_LOGF( "{} : Succeeded", message ); }
+    }
+
+}
+
 }
