@@ -2,6 +2,8 @@
 
 namespace tyon
 {
+    static bool _register_subsystem_1 = subsystem_register(
+        "tachyon.command" ,{ "tachyon.library" } );
     extern command_context* g_command = nullptr;
 
     // NOTE: Green color by default
@@ -15,6 +17,7 @@ namespace tyon
 
     PROC command_init() -> fresult
     {
+        auto subsystem_info = subsystem_start_guaranteed( "tachyon.command" );
         g_command = memory_allocate<command_context>(1);
         if (g_command == nullptr)
         {   TYON_ERROR( "Failed to initialize command subsystem" );
