@@ -261,6 +261,37 @@ namespace tyon
 
         constexpr auto operator[]( time_i64 i_index ) const -> char
         {   return text[i_index]; }
+
+        constexpr auto operator+=( char arg ) -> time_string&
+        {
+            time_i64 i_write = size();
+            if (i_write < capacity - 1)
+            {
+                text[i_write] = arg;
+                text[i_write + 1] = '\0';
+            }
+            return *this;
+        }
+
+        constexpr auto operator+=( const char* arg ) -> time_string&
+        {
+            if (arg == nullptr) { return *this; }
+            time_i64 i_read = 0;
+            while (arg[i_read] != '\0') { *this += arg[i_read]; ++i_read; }
+            return *this;
+        }
+
+        constexpr auto operator+=(
+            const time_string& arg ) -> time_string&
+        {
+            time_i64 i_read = 0;
+            while (arg.text[i_read] != '\0')
+            {
+                *this += arg.text[i_read];
+                ++i_read;
+            }
+            return *this;
+        }
     };
 
     constexpr auto time_string_append_u64( char* buffer,
@@ -297,25 +328,16 @@ namespace tyon
         time_u64 nanoseconds = remainder_ns % 1'000;
 
         time_string result;
-        time_i64 i_write = 0;
-        result.text[i_write++] = '[';
+        result += '[';
+        time_i64 i_write = result.size();
         time_string_append_u64( result.text, i_write, milliseconds );
-        result.text[i_write++] = ' ';
+        result += ' ';
+        i_write = result.size();
         time_string_append_u64( result.text, i_write, microseconds );
-        result.text[i_write++] = ' ';
+        result += ' ';
+        i_write = result.size();
         time_string_append_u64( result.text, i_write, nanoseconds );
-        const char* suffix = " ns]";
-        time_i64 i_suffix = 0;
-        while (suffix[i_suffix] != '\0')
-        {
-            if (i_write < time_string::capacity - 1)
-            {
-                result.text[i_write] = suffix[i_suffix];
-                ++i_write;
-            }
-            ++i_suffix;
-        }
-        result.text[i_write] = '\0';
+        result += " ns]";
         return result;
     }
 
