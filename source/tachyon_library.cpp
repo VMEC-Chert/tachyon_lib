@@ -9,7 +9,6 @@ namespace fs = std::filesystem;
 
 namespace tyon
 {
-    time_monotonic g_program_epoch = time_now();
     bool g_little_endian = true;
     i32 g_log_largest_category = 0;
     i_allocator* g_root_allocator = nullptr;
@@ -338,78 +337,6 @@ namespace tyon
 
     // -- Container Types --
 
-    // -- Time Library -
-
-    monotonic_time
-    FUNCTION time_now()
-    { return chrono::steady_clock::now(); }
-
-    time_date
-    FUNCTION time_now_utc()
-    { return chrono::system_clock::now(); }
-
-    CONSTRUCTOR time_periodic::time_periodic( chrono::nanoseconds _update_rate )
-    {
-        reference_time = time_now();
-        trigger_time = time_now() + update_rate;
-        update_rate = _update_rate;
-        active = true;
-    }
-
-/// Check to see if timer triggered or not
-    bool
-    time_periodic::triggered()
-    {
-        time_monotonic check_time = time_now();
-        if (active && check_time > trigger_time)
-        {
-            drift = chrono::nanoseconds(check_time - trigger_time);
-            chrono::nanoseconds elapsed = check_time - reference_time;
-            chrono::nanoseconds next_trigger_offset = update_rate - (elapsed % update_rate);
-            trigger_time = check_time + next_trigger_offset;
-            return true;
-        }
-        return false;
-    }
-
-    PROC time_periodic::check_restart() -> bool
-    {
-        time_monotonic check_time = time_now();
-        if (active && check_time > trigger_time)
-        {
-            drift = chrono::nanoseconds(check_time - trigger_time);
-            chrono::nanoseconds elapsed = check_time - reference_time;
-            chrono::nanoseconds next_trigger_offset = update_rate - (elapsed % update_rate);
-            trigger_time = check_time + next_trigger_offset;
-            return true;
-        }
-        return false;
-    }
-
-    time_periodic::operator bool()
-    {   return this->check_restart(); }
-
-
-    CONSTRUCTOR time_stopwatch::time_stopwatch( fstring _name, fstring _description = "" )
-    {
-        name = _name;
-        description = _description;
-    }
-
-    DESTRUCTOR time_stopwatch::~time_stopwatch()
-    {
-        u64 elapsed_ns = clock.count();
-        u64 _elapsed_ns = elapsed_ns;
-        u64 milliseconds = (_elapsed_ns / 1'000'000); _elapsed_ns %= 1'000'000;
-        u64 microseconds =  (_elapsed_ns / 1'000); _elapsed_ns %= 1'000;
-        u64 nanoseconds = _elapsed_ns;
-
-        fstring time = fmt::format( "[%3.0lu %3.0lu %3.0lu ns]",
-                                    milliseconds, microseconds, nanoseconds );
-        TYON_BASE_LOGF( "Tachyon Profiler", "{} [{}] {}",
-                        time, name, description );
-        log_flush();
-    }
 
     CONSTRUCTOR time_scope::time_scope( fstring _name, fstring _description )
     {

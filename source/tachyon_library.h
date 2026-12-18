@@ -32,6 +32,7 @@
 // #include <mutex>
 
 #include "tachyon_primitive_math.h"
+#include "tachyon_time.h"
 
 #define TYON_SHARED_LIBRARY 0
 
@@ -82,31 +83,6 @@
 namespace tyon
 {
     // Alias namespace
-    namespace chrono = std::chrono;
-    using namespace std::chrono_literals;
-
-    // >>> Simple Types >>>
-
-    /// Has no time period adjustments, is most accurate for time measurements
-    using monotonic_time = chrono::time_point< chrono::steady_clock >;
-    /// Calender time from system_clock
-    using date_time = chrono::time_point< chrono::system_clock >;
-
-    // Pointless, has very close to no consistent implementation
-    // using time_utc = chrono::time_point< chrono::utc_clock >;
-    /// Atomic Time
-    // using time_tai = chrono::time_point< chrono::tai_clock >;
-    // using time_gps = chrono::time_point< chrono::gps_clock >;
-
-    /// Has no time period adjustments, is most accurate for time measurements
-    using time_monotonic = chrono::time_point< chrono::steady_clock >;
-    using time_monotonic_ns = u64;
-    using time_monotonic_s = double;
-    /// Calender time from system_clock
-    using time_date = chrono::time_point< chrono::system_clock >;
-    using time_date_ns = u64;
-    using time_duration = chrono::duration<u64, std::nano>;;
-    using time_duration_ns = u64;
 
     enum class e_log_entry
     {
@@ -179,7 +155,7 @@ namespace tyon
 
     // -- Globals Variables --
     // make sure to initialize Pointer Types before using
-    TYON_API extern tyon::time_monotonic g_program_epoch;
+    /* g_program_epoch: see tachyon_time.h */
     TYON_API extern bool g_little_endian;
     TYON_API extern i32 g_log_largest_category;
     TYON_API extern i_allocator* g_root_allocator;
@@ -549,148 +525,6 @@ namespace tyon
      * resource arena and let it handle the resources, rather than allowing you
      * to pass around unique_ptr's randomally */
 
-    // -- Time Library --
-
-    /** Returns a high precision, clock update unaffected time point.
-
-     This should usually be derived from the RDTSC or a similar high precision time soruce. */
-    monotonic_time
-    FUNCTION time_now();
-
-    time_date
-    FUNCTION time_now_utc();
-
-    inline
-    PROC time_now_ns() -> u64
-    {
-        using t_duration = chrono::duration<u64, std::nano>;
-        t_duration epoch = chrono::steady_clock::now().time_since_epoch();
-        u64 result = chrono::duration_cast< t_duration >( epoch ).count();
-        return result;
-    }
-
-    template <typename t_numeric = u64>
-    t_numeric
-    FUNCTION time_to_epoch_nanoseconds( time_date arg )
-    {
-        using namespace std::chrono;
-        using t_duration = duration<t_numeric, std::nano >; (void)t_duration{};
-        t_numeric result = time_point_cast<t_duration>( arg ).time_since_epoch().count();
-
-        return result;
-    }
-
-        template <typename t_numeric = i64>
-    t_numeric
-    FUNCTION time_to_epoch_nanoseconds( time_monotonic arg )
-    {
-        using namespace std::chrono;
-        using t_duration = duration<t_numeric, std::nano >; (void)t_duration{};
-        t_numeric result = time_point_cast<time_monotonic, t_duration>( arg.time_since_epoch() );
-
-        return result;
-    }
-
-    template <typename t_numeric = f32>
-    t_numeric
-    FUNCTION time_now_utc_seconds()
-    {
-        using t_duration = chrono::duration<t_numeric, std::ratio<1>>;  (void)t_duration{};
-        time_date::duration epoch = chrono::system_clock::now().time_since_epoch();
-        t_numeric result = chrono::duration_cast< t_duration >( epoch ).count();
-        return result;
-    }
-
-    template <typename t_numeric>
-    u64
-    FUNCTION time_now_utc_nanoseconds()
-    {
-        using t_duration = chrono::duration<t_numeric, std::nano>;
-        t_duration epoch = chrono::system_clock::now().time_since_epoch();
-        t_numeric result = chrono::duration_cast< t_duration >( epoch ).count();
-        return result;
-    }
-
-    /// Returns time since program start in a given numeric type
-    template<typename t_numeric = f32>
-    t_numeric
-    FUNCTION time_elapsed_seconds()
-    {
-        using t_duration = chrono::duration<t_numeric, std::ratio<1>>;
-        t_duration elapsed = time_now() - g_program_epoch;
-        t_numeric elapsed_conversion = chrono::duration_cast< t_duration >( elapsed ).count();
-
-        return elapsed_conversion;
-    }
-
-    /// Returns time since a given time point in a given numeric type
-    template <typename t_numeric = f32>
-    t_numeric
-    FUNCTION time_elapsed_seconds( monotonic_time start)
-    {
-        using t_duration = chrono::duration<t_numeric, std::ratio<1>>;
-        t_duration elapsed = time_now() - start;
-        t_numeric elapsed_conversion = chrono::duration_cast< t_duration >( elapsed ).count();
-
-        return elapsed_conversion;
-    }
-
-    /// Returns time since a given time point in a given numeric type
-    template <typename t_numeric = u64>
-    t_numeric
-    FUNCTION time_elapsed_nanoseconds( time_monotonic start)
-    {
-        using t_duration = chrono::duration<t_numeric, std::nano>;
-        t_duration elapsed = time_now() - start;
-        t_numeric elapsed_conversion = chrono::duration_cast< t_duration >( elapsed ).count();
-
-        return elapsed_conversion;
-    }
-
-    /** Periodic timer that allows for triggers at regular intervals
-     *
-     * By default the timer will just restart when the 'triggered()' is
-     * called. With 'drift_compensation = true' the timer will adjust itself to
-     * run on fixed intervals since the timer was started, ie if 'update_rate'
-     * is 50 ms and the time since the last update is 70 ms, the next update
-     * will be 30ms away instead of 50 ms */
-    struct time_periodic
-    {
-        time_monotonic reference_time;
-        time_monotonic trigger_time;
-        chrono::nanoseconds update_rate;
-        /// Descrepency between check time and trigger_time
-        chrono::nanoseconds drift;
-        /// Inactive timers will never trigger reguardless of how much time has passed
-        bool active = false;
-        /** Attempt to automatically correct for unstable trigger timing, if the
-         * check rate is too slow, or if the timing is off it may skip
-         * reasonable triggers. Try to adjust the trigger_time to compensate for
-         * this. (UNUSED) */
-        bool drift_compensation = false;
-
-        CONSTRUCTOR time_periodic( chrono::nanoseconds _update_rate );
-
-        /** Check to see if timer triggered or not
-            DEPRECEATED */
-        bool
-        triggered();
-
-        PROC check_restart() -> bool;
-
-        operator bool();
-    };
-
-    struct time_stopwatch
-    {
-        /// How many times the stopwatch was started
-        u64 counter = 0;
-        chrono::nanoseconds clock = {};
-        fstring name;
-        fstring description;
-        CONSTRUCTOR time_stopwatch( fstring _name, fstring _description );
-        DESTRUCTOR ~time_stopwatch();
-    };
 
     FORWARD struct time_scope;
     void procedure_time_scope_stub( time_scope* arg );

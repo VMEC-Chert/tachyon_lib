@@ -40,6 +40,7 @@ cc_library(
         "source/tachyon_resources.h",
         "source/tachyon_safety.h",
         "source/tachyon_threading.h",
+        "source/tachyon_time.h",
     ],
     includes = [
         "source",

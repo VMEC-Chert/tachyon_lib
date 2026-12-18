@@ -163,8 +163,13 @@
    dependency resolution order. */
 /* Primitives first: tachyon_library.h uses raw_pointer /
  * i_allocator / pointer by value. */
+
+// SECTION: Zero dependency Headers
+#include "tachyon_time.h"
+// SECTION: Tiny low-dependency headers
 #include "tachyon_primitive_math.h"
 #include "tachyon_primitive_containers.h"
+// SECTION: Core priority headers, included everywhere
 #include "tachyon_library.h"
 #include "tachyon_safety.h"
 #include "tachyon_containers.h"
