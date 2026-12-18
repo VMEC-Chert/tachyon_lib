@@ -1250,14 +1250,18 @@ namespace tyon
         {
             case e_primitive::none:        return "none";
             case e_primitive::any:         TYON_BREAK(); break;
-            case e_primitive::integer_:    return dynamic_traits<i64>::format( arg );
-            case e_primitive::float_:      return dynamic_traits<f64>::format( arg );
-            case e_primitive::boolean_:    return dynamic_traits<bool>::format( arg );
-            case e_primitive::character_:  return dynamic_traits<char>::format( arg );
-            case e_primitive::byte_:       return dynamic_traits<byte>::format( arg );
-            case e_primitive::pointer_:    return dynamic_traits<raw_pointer>::format( arg );
-            case e_primitive::string_:     return dynamic_traits<fstring>::format( arg );
-            case e_primitive::tyon_string: return dynamic_traits<string>::format( arg );
+            case e_primitive::integer_:    return fmt::format( "{}", arg.integer_ );
+            case e_primitive::float_:      return fmt::format( "{}", arg.float_ );
+            case e_primitive::boolean_:    return fmt::format( "{}", arg.boolean_ );
+            case e_primitive::character_:  return fmt::format( "{}", arg.character_ );
+            case e_primitive::byte_:       return fmt::format( "{}", arg.byte_ );
+            case e_primitive::pointer_:    return fmt::format( "{}", static_cast<const void*>( arg.pointer_.data ) );
+            case e_primitive::string_:     return fmt::format( "{}", arg.string_ );
+            case e_primitive::tyon_string:
+            {
+                string copy = arg.tyon_string;
+                return fmt::format( "{}", fstring( copy ) );
+            }
         }
         return fstring{};
     }

@@ -148,81 +148,203 @@ struct logger
 
     };
 
-    /** Per-type operations (fmt formatter analogue): each descriptor
-     * carries tag + raw access + copy/destroy/format/parse, so
-     * type-agnostic consumers dispatch once instead of switching. */
+    /** Per-type operations: each specialization carries the tag,
+     * field access, and copy/destroy/parse ops for one stored
+     * type, so type-agnostic code dispatches once instead of
+     * switching. Formatting is not here: consumers format the
+     * field directly (fmt::formatter<T> / format_as apply). */
     template <typename T> struct dynamic_traits;
-    template <> struct dynamic_traits<i64> {
+
+    template <>
+    struct dynamic_traits<i64>
+    {
         static constexpr e_primitive tag = e_primitive::integer_;
-        static i64& field( dynamic_primitive& self ) { return self.integer_; }
-        static const i64& field( const dynamic_primitive& self ) { return self.integer_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.integer_ = src.integer_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { try { self.integer_ = std::stoll( arg ); return true; } catch (...) { return false; } }
+
+        static PROC field( dynamic_primitive& self ) -> i64&
+        {   return self.integer_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const i64&
+        {   return self.integer_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.integer_ = src.integer_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {
+            try { self.integer_ = std::stoll( arg ); return true; }
+            catch (...) { return false; }
+        }
     };
-    template <> struct dynamic_traits<f64> {
+
+    template <>
+    struct dynamic_traits<f64>
+    {
         static constexpr e_primitive tag = e_primitive::float_;
-        static f64& field( dynamic_primitive& self ) { return self.float_; }
-        static const f64& field( const dynamic_primitive& self ) { return self.float_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.float_ = src.float_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { try { self.float_ = std::stod( arg ); return true; } catch (...) { return false; } }
+
+        static PROC field( dynamic_primitive& self ) -> f64&
+        {   return self.float_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const f64&
+        {   return self.float_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.float_ = src.float_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {
+            try { self.float_ = std::stod( arg ); return true; }
+            catch (...) { return false; }
+        }
     };
-    template <> struct dynamic_traits<bool> {
+
+    template <>
+    struct dynamic_traits<bool>
+    {
         static constexpr e_primitive tag = e_primitive::boolean_;
-        static bool& field( dynamic_primitive& self ) { return self.boolean_; }
-        static const bool& field( const dynamic_primitive& self ) { return self.boolean_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.boolean_ = src.boolean_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { try { self.boolean_ = static_cast<bool>( std::stoll( arg ) ); return true; } catch (...) { return false; } }
+
+        static PROC field( dynamic_primitive& self ) -> bool&
+        {   return self.boolean_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const bool&
+        {   return self.boolean_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.boolean_ = src.boolean_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {
+            try {
+                self.boolean_ = static_cast<bool>( std::stoll( arg ) );
+                return true;
+            }
+            catch (...) { return false; }
+        }
     };
-    template <> struct dynamic_traits<char> {
+
+    template <>
+    struct dynamic_traits<char>
+    {
         static constexpr e_primitive tag = e_primitive::character_;
-        static char& field( dynamic_primitive& self ) { return self.character_; }
-        static const char& field( const dynamic_primitive& self ) { return self.character_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.character_ = src.character_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { if (arg.empty()) { return false; } self.character_ = arg[0]; return true; }
+
+        static PROC field( dynamic_primitive& self ) -> char&
+        {   return self.character_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const char&
+        {   return self.character_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.character_ = src.character_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {
+            if (arg.empty()) { return false; }
+            self.character_ = arg[0];
+            return true;
+        }
     };
-    template <> struct dynamic_traits<byte> {
+
+    template <>
+    struct dynamic_traits<byte>
+    {
         static constexpr e_primitive tag = e_primitive::byte_;
-        static byte& field( dynamic_primitive& self ) { return self.byte_; }
-        static const byte& field( const dynamic_primitive& self ) { return self.byte_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.byte_ = src.byte_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { try { self.byte_ = static_cast<byte>( std::stoll( arg ) ); return true; } catch (...) { return false; } }
+
+        static PROC field( dynamic_primitive& self ) -> byte&
+        {   return self.byte_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const byte&
+        {   return self.byte_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.byte_ = src.byte_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {
+            try {
+                self.byte_ = static_cast<byte>( std::stoll( arg ) );
+                return true;
+            }
+            catch (...) { return false; }
+        }
     };
-    template <> struct dynamic_traits<raw_pointer> {
+
+    template <>
+    struct dynamic_traits<raw_pointer>
+    {
         static constexpr e_primitive tag = e_primitive::pointer_;
-        static raw_pointer& field( dynamic_primitive& self ) { return self.pointer_; }
-        static const raw_pointer& field( const dynamic_primitive& self ) { return self.pointer_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { dst.pointer_ = src.pointer_; }
-        static void destroy( dynamic_primitive& ) {}
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", static_cast<const void*>( field( self ).data ) ); }
-        static bool parse( dynamic_primitive&, const fstring& ) { return false; }
+
+        static PROC field( dynamic_primitive& self ) -> raw_pointer&
+        {   return self.pointer_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const raw_pointer&
+        {   return self.pointer_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   dst.pointer_ = src.pointer_; }
+
+        static PROC destroy( dynamic_primitive& ) -> void {}
+
+        static PROC parse( dynamic_primitive&, const fstring& ) -> bool
+        {   return false; }
     };
-    template <> struct dynamic_traits<fstring> {
+
+    template <>
+    struct dynamic_traits<fstring>
+    {
         static constexpr e_primitive tag = e_primitive::string_;
-        static fstring& field( dynamic_primitive& self ) { return self.string_; }
-        static const fstring& field( const dynamic_primitive& self ) { return self.string_; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { new(&dst.string_) fstring{ src.string_ }; }
-        static void destroy( dynamic_primitive& self ) { self.string_ = ""; }
-        static fstring format( const dynamic_primitive& self ) { return fmt::format( "{}", field( self ) ); }
-        static bool parse( dynamic_primitive& self, const fstring& arg ) { self = arg; return true; }
+
+        static PROC field( dynamic_primitive& self ) -> fstring&
+        {   return self.string_; }
+
+        static PROC field( const dynamic_primitive& self ) -> const fstring&
+        {   return self.string_; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   new(&dst.string_) fstring{ src.string_ }; }
+
+        static PROC destroy( dynamic_primitive& self ) -> void
+        {   self.string_ = ""; }
+
+        static PROC parse( dynamic_primitive& self, const fstring& arg ) -> bool
+        {   self = arg; return true; }
     };
-    template <> struct dynamic_traits<string> {
+
+    template <>
+    struct dynamic_traits<string>
+    {
         static constexpr e_primitive tag = e_primitive::tyon_string;
-        static string& field( dynamic_primitive& self ) { return self.tyon_string; }
-        static const string& field( const dynamic_primitive& self ) { return self.tyon_string; }
-        static void copy( dynamic_primitive& dst, const dynamic_primitive& src ) { new(&dst.tyon_string) string{ src.tyon_string }; }
-        static void destroy( dynamic_primitive& self ) { self.tyon_string = string{}; }
-        static fstring format( const dynamic_primitive& self ) { string copy = field( self ); return fmt::format( "{}", static_cast<fstring>( copy ) ); }
-        static bool parse( dynamic_primitive&, const fstring& ) { return false; }
+
+        static PROC field( dynamic_primitive& self ) -> string&
+        {   return self.tyon_string; }
+
+        static PROC field( const dynamic_primitive& self ) -> const string&
+        {   return self.tyon_string; }
+
+        static PROC copy( dynamic_primitive& dst,
+            const dynamic_primitive& src ) -> void
+        {   new(&dst.tyon_string) string{ src.tyon_string }; }
+
+        static PROC destroy( dynamic_primitive& self ) -> void
+        {   self.tyon_string = string{}; }
+
+        static PROC parse( dynamic_primitive&, const fstring& ) -> bool
+        {   return false; }
     };
 
     /** Returns default constructed 'none' type on error */
