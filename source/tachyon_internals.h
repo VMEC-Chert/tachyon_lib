@@ -365,23 +365,35 @@ struct logger
         return result;
     }
 
-    /** Type-agnostic dispatch: calls `fn` with the concrete
-     * field reference for the stored type. `none`/`any` never
-     * call `fn`. This is the one place consumers switch. */
+    // Runtime dispatch on the stored tag. Callee contract:
+    //   template <typename T> void invoke( dynamic_primitive& )
+    // as a member of a wrapper struct. Visit instantiates
+    // invoke<T> for the stored tag's T. A bare function
+    // template name cannot be passed (no deduction), hence
+    // the wrapper. Returns false for none/any/unknown tags.
+    // Wrapping a plain function: give it invoke() directly
+    // (forward to your existing function if you have one):
+    //   struct print_wrapper {
+    //       template <typename T>
+    //       void invoke( dynamic_primitive& v ) const {
+    //           fmt::println("{}", dynamic_traits<T>::field(v));
+    //       }
+    //   };
+    //   bool handled = dynamic_visit(value, print_wrapper{});
     template <typename t_fn>
-    void dynamic_visit( dynamic_primitive& self, t_fn&& fn )
+    PROC dynamic_visit( dynamic_primitive& self, t_fn&& fn ) -> fresult
     {
         switch (self.type)
         {
-            case e_primitive::integer_:    fn( dynamic_traits<i64>::field( self ) ); break;
-            case e_primitive::float_:      fn( dynamic_traits<f64>::field( self ) ); break;
-            case e_primitive::boolean_:    fn( dynamic_traits<bool>::field( self ) ); break;
-            case e_primitive::character_:  fn( dynamic_traits<char>::field( self ) ); break;
-            case e_primitive::byte_:       fn( dynamic_traits<byte>::field( self ) ); break;
-            case e_primitive::pointer_:    fn( dynamic_traits<raw_pointer>::field( self ) ); break;
-            case e_primitive::string_:     fn( dynamic_traits<fstring>::field( self ) ); break;
-            case e_primitive::tyon_string: fn( dynamic_traits<string>::field( self ) ); break;
-            default: break;
+            case e_primitive::integer_:    fn.template invoke<i64>( self ); return true;
+            case e_primitive::float_:      fn.template invoke<f64>( self ); return true;
+            case e_primitive::boolean_:    fn.template invoke<bool>( self ); return true;
+            case e_primitive::character_:  fn.template invoke<char>( self ); return true;
+            case e_primitive::byte_:       fn.template invoke<byte>( self ); return true;
+            case e_primitive::pointer_:    fn.template invoke<raw_pointer>( self ); return true;
+            case e_primitive::string_:     fn.template invoke<fstring>( self ); return true;
+            case e_primitive::tyon_string: fn.template invoke<string>( self ); return true;
+            default: return false;
         }
     }
 

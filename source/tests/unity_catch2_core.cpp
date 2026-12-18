@@ -53,6 +53,7 @@ using namespace tyon;
 /** Optional tests */
 #include "ai_generated/entity_subsystem_order.cpp"
 #include "ai_generated/time_stopwatch.cpp"
+#include "ai_generated/dynamic_visit.cpp"
 // #include "ai_generated/grok_containers_1.cpp"
 
 TEST_CASE( "Memory Alignment Helpers", "memory" )

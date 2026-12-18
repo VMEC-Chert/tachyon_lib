@@ -1,11 +1,21 @@
 # Command property system (`tachyon_command`)
 
-Date: 2026-12-17. Status: PLAN (not executed). Lives under the
-`tachyon.command` subsystem (no registered row yet; see Wiring).
+Date: 2026-12-17. Status: SCAFFOLD EXECUTED (2026-12-18, thin
+pass; see "Scaffold status" below). Lives under the
+`tachyon.command` subsystem (row already registered externally).
 Owner decisions (2026-12-17): binding = owned value + callback;
 registry = separate property table, auto-created console command;
 reference = uid primary, string name alias; v1 types = scalars +
 string (`e_primitive` minus `pointer_`/`tyon_string`).
+
+Owner flow statement (2026-12-18): the intended lifecycle is
+`write -> update -> serialize -> thread synchronization ->
+functor report`. GUI/property management is the motivating
+consumer: updating code with a specified type is currently
+completely undefined, as are type meaning to consumers and the
+writer/consumer flow. The generic core (`dynamic_visit` /
+`dynamic_get<T>` on `dynamic_primitive`) is retained for
+type-agnostic GUI consumers even with no callers yet.
 
 One-line goal: named, serialized variables settable/gettable from the
 console and from API by id or name, without each owner hand-writing
@@ -280,6 +290,51 @@ linking `tachyon_library.cpp`):
 Editor/vmec binary rebuild remains owner-machine verification
 (standing note).
 
+## Scaffold status (executed 2026-12-18)
+
+Implemented (thin pass, probe-verified):
+- Record revised in `tachyon_command.h` (`name`, `on_change`;
+  description/aliases NOT yet on the record); `command_property_user`
+  and `properties_` deleted; single `array<command_property>`
+  registry; `command.property` -> `uid property_id`.
+- One assign path: `command_property_set(uid, dynamic_primitive)`
+  (type implied by `dynamic_primitive` assignment; typed
+  `operator=` completed for int/i64/f64/bool/char/byte —
+  `operator=(int)` was declared but undefined). Deleted:
+  `set_by_name`, `set_text`, `text`, `get_by_name`.
+- Lookup: `command_property_search_id_array` /
+  `command_property_search_name_array` 1-line passthroughs over
+  `entity_search_*_array` (entity naming convention).
+- `command_add` reworked: internal `command_add_internal`
+  (`entity_allocate_array` append) shared by all paths; public
+  guard downgraded reject -> warn (hand-built property commands
+  supported, discouraged). New `entity_allocate_array` in
+  `tachyon_entity.h` (name-arg parity with `entity_allocate`).
+- Console property branch rewired to the single set path
+  (parse via `dynamic_primitive_from_string`, assign via `set`;
+  get via `to_string`). Defaults + ENG `debug_test_text`
+  migrated to `command_property_register`.
+- `dynamic_primitive` traits: `dynamic_traits<T>`
+  specializations (tag/field/copy/destroy/parse) in
+  `tachyon_internals.h`; `copy_from`/`clean_old`/`from_string`/
+  `to_string` rewritten onto them (formatting deleted from
+  traits — `to_string` formats fields directly so
+  `formatter<T>`/`format_as` apply). New `dynamic_visit` +
+  checked `dynamic_get<T>` as the generic consumer core.
+  Plain `get_*` kept (debuggability); note their tag checks
+  for float/bool/char still test `integer_` (pre-existing bug,
+  now bypassable via `dynamic_get<T>`).
+
+Flow coverage vs owner statement:
+- write: `command_property_set` ✓
+- update: in-set assign ✓ (no dirty/version marking yet)
+- serialize: `to_string`/`from_string` ✓ (console only; no
+  config-file persistence yet)
+- thread synchronization: NONE ✗ (direct calls; console queue
+  drained on reader thread). Next work.
+- functor report: `on_change` synchronous in `set` ✓ (fires on
+  caller's thread; GUI thread-affinity is part of sync work)
+
 ## Out of scope
 
 - Bound-pointer mode, pull-on-get semantics.
@@ -287,24 +342,23 @@ Editor/vmec binary rebuild remains owner-machine verification
 - Config-file interop (`config_option`, `config_file_load_strings`).
 - Persistence to disk, change history/watchers, thread locking
   (console + API assumed same-thread in v1; note as caveat).
+  Thread-sync stage of the owner flow remains open work.
 - Fixing `dynamic_primitive_from_string` substrate quirks.
 - `command_property_user` wrapper (deleted, see above).
+- GUI widget binding surface (widget <-> property id, refresh
+  on change): motivating consumer, not yet designed.
 
 ## Questions (open points)
 
-1. `tachyon.command` registration deps: library-only, or also
-   register `tachyon.thread` now? (Thread has no row today;
-   adding one is a separate small change.)
-2. `description`/`aliases` on the register call: v1 signature
-   above omits them (name + type + initial + on_change only).
-   Add them now (matching today's `command` aggregate) or keep
-   v1 minimal and add later? Plan assumes minimal; auto command
-   gets empty description / no aliases until extended.
-3. Should `command_property_set_text` accept `true`/`false` for
-   `boolean_` (pre-process before substrate parse), or keep
-   substrate `stoll` semantics (`"1"`/`"0"` only)? Plan assumes
-   substrate semantics in v1.
-4. Name casing: exact-match only (no case folding, no
-   `tachyon.` prefix convention)? Plan assumes exact match;
-   the `tachyon.command` subsystem row itself uses the dotted
-   form.
+1. `tachyon.command` registration: RESOLVED externally —
+   row exists (`{ "tachyon.library" }`), gate call in
+   `command_init`. `tachyon.thread` dep still open.
+2. `description`/`aliases` on the register call: still open
+   (scaffold kept minimal; auto command gets empty values).
+3. `boolean_` text forms (`true`/`false` vs substrate `1`/`0`):
+   still open; console parse unchanged.
+4. Name casing: exact-match only still assumed.
+5. NEW (2026-12-18): thread synchronization design — how do
+   cross-thread sets reach the owning thread (posting queue vs
+   lock), and does `on_change` fire on the writer thread or
+   the owner thread? GUI binding surface design likewise open.
