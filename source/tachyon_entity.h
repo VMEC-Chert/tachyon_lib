@@ -1266,6 +1266,16 @@ namespace tyon
     }
 
     template <typename T>
+    PROC entity_allocate_array( array<T>* context, fstring name = "" ) -> T*
+    {
+        T* result = &context->push_tail({});
+        result->id = uuid_generate();
+        if (name.empty() == false)
+        {   entity_register_name( result->id, name ); }
+        return result;
+    }
+
+    template <typename T>
     PROC entity_search_id_array( array<T>* context, uid id ) -> search_result<T>
     {
         return context->linear_search( [id]( T& arg ) {

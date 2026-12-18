@@ -90,18 +90,17 @@ namespace tyon
         property
     };
 
+    /** Serialized variable: owned value + optional change hook.
+     * Single source of truth in the registry; the owner's real
+     * variable is synced inside `on_change`. */
     struct command_property
     {
         uid id;
+        fstring name;
         e_primitive value_type;
         dynamic_primitive value;
+        generic_procedure<void( command_property* )> on_change;
         pointer<byte> custom_data;
-    };
-
-    // ??????
-    // TODO: Is this supposed to be a local consumer binding for referencing a bound property? idk
-    struct command_property_user
-    {
     };
 
     /** Description of a command that can be called */
@@ -113,7 +112,9 @@ namespace tyon
         string description;
         array<fstring> aliases;
         generic_procedure<void( command* )> on_trigger;
-        command_property property;
+        /** Registry record for `e_command::property` commands;
+         * invalid uid for `execute` commands. */
+        uid property_id;
 
         // State
         bool triggered = false;
@@ -131,7 +132,7 @@ namespace tyon
 
     struct command_context
     {
-        entity_list<command_property> properties_;
+        /** Property registry (single table; uid primary, name alias). */
         array<command_property> properties;
         /** Before processing */
         array<fstring> command_string_queue;
@@ -175,6 +176,27 @@ namespace tyon
 
     /** After commands are received we can do text processing and other such actions. */
     PROC command_proccess_commands() -> void;
+
+    /* -- Command properties (thin scaffold) --
+     * Register creates the registry record + auto console command.
+     * One assign path: `command_property_set` takes a
+     * dynamic_primitive (type implied by assignment). Unknown/
+     * mismatched requests return false / empty monad. */
+
+    PROC command_property_register(
+        fstring name,
+        e_primitive value_type,
+        dynamic_primitive initial_value,
+        generic_procedure<void( command_property* )> on_change = {}
+    ) -> uid;
+
+    PROC command_property_get( uid id ) -> monad<dynamic_primitive>;
+    PROC command_property_set( uid id, dynamic_primitive value ) -> fresult;
+
+    PROC command_property_search_id_array(
+        uid id ) -> command_property*;
+    PROC command_property_search_name_array(
+        fstring name ) -> command_property*;
 
     extern command_context* g_command;
 }

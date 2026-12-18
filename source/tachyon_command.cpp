@@ -35,16 +35,22 @@ namespace tyon
         };
         g_command->c_list = command_add( &command_1 );
 
-        command command_2 = {
-            .type = e_command::property,
-            .name = "log_debug_break",
-            .description = "break on error",
-            .aliases = { "help" },
-            .property { .value_type = e_primitive::integer_ },
-        };
-        g_command->c_log_debug_break = command_add( &command_2 );
+        g_command->c_log_debug_break = command_property_register(
+            "log_debug_break", e_primitive::integer_,
+            dynamic_primitive_from_string( e_primitive::integer_, "0" ) );
 
         return true;
+    }
+
+    /* Internal append shared by all registration paths. */
+    static
+    PROC command_add_internal( command* arg ) -> uid
+    {
+        command* stored = entity_allocate_array( &g_command->command_list );
+        *stored = *arg;
+        stored->id = uuid_generate();
+        arg->id = stored->id;
+        return stored->id;
     }
 
     PROC command_add( command* arg ) -> uid
@@ -53,10 +59,96 @@ namespace tyon
 
         if (invalid_type)
         {   TYON_ERROR( "Tried to add command with invalid type"); return uid {}; }
-        arg->id = uuid_generate();
-        g_command->command_list.push_tail( *arg );
-        return arg->id;
+
+        bool hand_built_property = (arg->type == e_command::property);
+        if (hand_built_property)
+        {
+            TYON_ERROR( "Hand-built property command; prefer "
+                        "command_property_register" );
+        }
+        return command_add_internal( arg );
     }
+
+    /* -- Command properties (thin scaffold impl) -- */
+
+    PROC command_property_search_id_array( uid id ) -> command_property*
+    {   return entity_search_id_array( &g_command->properties, id ).match; }
+
+    PROC command_property_search_name_array( fstring name ) -> command_property*
+    {   return entity_search_name_array( &g_command->properties, name ).match; }
+
+    PROC command_property_register(
+        fstring name,
+        e_primitive value_type,
+        dynamic_primitive initial_value,
+        generic_procedure<void( command_property* )> on_change ) -> uid
+    {
+        bool empty_name = name.empty();
+        bool bad_type = (value_type == e_primitive::none ||
+                         value_type == e_primitive::any ||
+                         value_type == e_primitive::pointer_);
+        bool type_mismatch = (initial_value.type != e_primitive::none &&
+                              initial_value.type != value_type);
+        if (empty_name || bad_type || type_mismatch)
+        {
+            TYON_ERRORF( "Invalid property registration: {}", name );
+            return uid {};
+        }
+
+        bool duplicate =
+            (command_property_search_name_array( name ) != nullptr);
+        if (duplicate)
+        {
+            TYON_ERRORF( "Duplicate property name: {}", name );
+            return uid {};
+        }
+
+        command_property* record =
+            entity_allocate_array( &g_command->properties, name );
+        record->name = name;
+        record->value_type = value_type;
+        record->value = initial_value;
+        record->on_change = on_change;
+        if (record->value.type == e_primitive::none)
+        {
+            record->value = dynamic_primitive_from_string(
+                value_type, fstring{} );
+        }
+
+        command auto_command;
+        auto_command.type = e_command::property;
+        auto_command.name = name;
+        auto_command.property_id = record->id;
+        command_add_internal( &auto_command );
+        return record->id;
+    }
+
+    PROC command_property_get( uid id ) -> monad<dynamic_primitive>
+    {
+        monad<dynamic_primitive> result;
+        command_property* record = command_property_search_id_array( id );
+        bool missing = (record == nullptr);
+        if (missing) { result.error = true; return result; }
+        result.value = record->value;
+        return result;
+    }
+
+    /* why: value mechanics (parse/format/typed access) stay on
+     * dynamic_primitive; this only resolves the record, enforces
+     * its declared type, and fires on_change. */
+    PROC command_property_set( uid id, dynamic_primitive value ) -> fresult
+    {
+        command_property* record = command_property_search_id_array( id );
+        bool missing = (record == nullptr);
+        if (missing) { return false; }
+        bool type_mismatch = (value.type != record->value_type);
+        if (type_mismatch) { return false; }
+        record->value = value;
+        if (record->on_change.enabled) { record->on_change( record ); }
+        return true;
+    }
+
+
 
     PROC command_list_commands( command* arg ) -> void
     {
@@ -337,27 +429,32 @@ namespace tyon
                     {   cmd->on_trigger( cmd ); break; }
                     case e_command::property:
                     {
+                        // Single path: parse here, assign via the one set.
                         bool get_value = (x_split.parts.size() < 2);
                         bool set_value = (x_split.parts.size() >= 2);
+                        command_property* record =
+                            command_property_search_id_array( cmd->property_id );
+                        bool missing = (record == nullptr);
+                        if (missing) { break; }
                         if (get_value)
                         {
+                            fstring text = to_string( record->value );
                             fmt::println( "Property: {} Value: {} ",
-                                          fstring_view(x_split.parts[0].data, x_split.parts[0].data),
-                                          to_string( cmd->property.value )
-                            );
+                                          cmd->name, text );
                             TYON_LOGF( "Property: {} Value: {} ",
-                                       fstring_view(x_split.parts[0].data, x_split.parts[0].data),
-                                       to_string( cmd->property.value )
-                            );
+                                       cmd->name, text );
                         }
                         else if (set_value)
                         {
-                            TYON_LOGF( "Setting value of command: {}", cmd->name );
                             x_value = fstring( x_split.parts[1].data, x_split.parts[1].size );
-                            cmd->property.value = dynamic_primitive_from_string(
-                                cmd->property.value_type, x_value );
+                            dynamic_primitive parsed =
+                                dynamic_primitive_from_string(
+                                    record->value_type, x_value );
+                            bool set_ok = command_property_set(
+                                cmd->property_id, parsed );
+                            TYON_LOGF( "Setting value of command: {} ({})",
+                                       cmd->name, set_ok );
                         }
-                        cmd->on_trigger( cmd );
                         break;
                     }
                     default: break;

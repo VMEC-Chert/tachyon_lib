@@ -1145,6 +1145,51 @@ namespace tyon
         return *this;
     }
 
+    /* why: typed assignment implies the stored type, so property
+     * consumers need one set path (assign) instead of per-type
+     * setters. Scalars only; string via the fstring overload. */
+    PROC dynamic_primitive::operator= ( int rhs ) -> dynamic_primitive&
+    {   clean_old();
+        integer_ = rhs;
+        type = e_primitive::integer_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( i64 rhs ) -> dynamic_primitive&
+    {   clean_old();
+        integer_ = rhs;
+        type = e_primitive::integer_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( f64 rhs ) -> dynamic_primitive&
+    {   clean_old();
+        float_ = rhs;
+        type = e_primitive::float_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( bool rhs ) -> dynamic_primitive&
+    {   clean_old();
+        boolean_ = rhs;
+        type = e_primitive::boolean_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( char rhs ) -> dynamic_primitive&
+    {   clean_old();
+        character_ = rhs;
+        type = e_primitive::character_;
+        return *this;
+    }
+
+    PROC dynamic_primitive::operator= ( byte rhs ) -> dynamic_primitive&
+    {   clean_old();
+        byte_ = rhs;
+        type = e_primitive::byte_;
+        return *this;
+    }
+
     PROC dynamic_primitive::copy_from( const dynamic_primitive& rhs ) -> dynamic_primitive&
     {
         clean_old();

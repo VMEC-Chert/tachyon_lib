@@ -132,6 +132,11 @@ struct logger
         PROC operator= ( const fstring& rhs ) -> dynamic_primitive&;
 
         PROC operator= ( int rhs ) -> dynamic_primitive&;
+        PROC operator= ( i64 rhs ) -> dynamic_primitive&;
+        PROC operator= ( f64 rhs ) -> dynamic_primitive&;
+        PROC operator= ( bool rhs ) -> dynamic_primitive&;
+        PROC operator= ( char rhs ) -> dynamic_primitive&;
+        PROC operator= ( byte rhs ) -> dynamic_primitive&;
 
         /** Internal deduplication helper */
         PROC copy_from( const dynamic_primitive& rhs ) -> dynamic_primitive&;
